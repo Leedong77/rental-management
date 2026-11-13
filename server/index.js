@@ -859,5 +859,5 @@ if (fs.existsSync(DIST)) {
 }
 
 app.listen(PORT, '127.0.0.1', () => {
-  console.log(`임대관리 서버 실행 중: http://localhost:${PORT}`);
+  console.log(`임대장부 서버 실행 중: http://localhost:${PORT}`);
 });
