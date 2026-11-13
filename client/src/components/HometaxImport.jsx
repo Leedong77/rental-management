@@ -99,7 +99,7 @@ export default function HometaxImport({ onClose, onDone }) {
           <div className="scroll-box">
             <table>
               <thead>
-                <tr><th className="c"></th><th>작성일자</th><th>공급받는자</th><th className="r">합계</th><th>연결할 계약</th><th>귀속 월</th></tr>
+                <tr><th className="c"></th><th>작성일자</th><th>공급받는자</th><th>연결할 계약</th><th>귀속 월</th><th className="r">합계</th></tr>
               </thead>
               <tbody>
                 {shown.map(({ r, i }) => {
@@ -115,7 +115,6 @@ export default function HometaxImport({ onClose, onDone }) {
                         <span className="strong">{r.buyer_name || '–'}</span>
                         <span className="sub">{fmtBiz(r.buyer_biz_no)}</span>
                       </td>
-                      <td className="r"><Won v={r.total} /></td>
                       <td>
                         <select
                           value={r.contract_id || ''}
@@ -137,6 +136,7 @@ export default function HometaxImport({ onClose, onDone }) {
                         )}
                       </td>
                       <td>{dup ? <span className="muted nowrap">{r.month.replace('-', '.')}</span> : <MonthInput value={r.month} onChange={(x) => upd(i, { month: x })} />}</td>
+                      <td className="r strong"><Won v={r.total} /></td>
                     </tr>
                   );
                 })}

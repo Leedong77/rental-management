@@ -177,6 +177,10 @@ tbody tr:hover td { background: #fafaf7; }
 tr.clickable { cursor: pointer; }
 tr.editing td { background: var(--accent-soft) !important; }
 td.r, th.r { text-align: right; white-space: nowrap; }
+/* 표 규칙: 글자 칸(왼쪽) → 금액 칸(오른쪽, 같은 너비) → 버튼 칸.
+   제목이 있는 표의 금액 칸은 너비를 똑같이 맞춰서 어느 화면이든 숫자 줄이 가지런하게 */
+thead th.r { width: 132px; }
+thead th:last-child:empty { width: 1%; }
 td.c, th.c { text-align: center; width: 36px; }
 td .strong, .strong { font-weight: 600; color: var(--ink); }
 td a.strong:hover { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--ink-4); }
@@ -265,11 +269,8 @@ td.act > * + * { margin-left: 4px; }
 /* 월세 수납 표 */
 .pay-table td { padding-top: 14px; padding-bottom: 14px; }
 .pay-table th:nth-child(1) { width: 26%; }
-.pay-table th:nth-child(2) { width: 15%; }
-.pay-table th:nth-child(3) { width: 15%; }
-.pay-table th:nth-child(4) { width: 20%; }
-.pay-table th:nth-child(5) { width: 14%; padding-left: 28px; }
-.pay-table td:nth-child(5) { padding-left: 28px; }
+.pay-table th:nth-child(2) { width: 14%; }
+.pay-table th:nth-child(3) { width: 16%; }
 .pay-amt { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; min-width: 150px; }
 .pay-amt .mini-bar { width: 110px; height: 4px; border-radius: 999px; background: var(--field); overflow: hidden; }
 .pay-amt .mini-bar > div { height: 100%; border-radius: 999px; background: var(--accent); }
@@ -542,6 +543,8 @@ select.warn { border-color: #e0c48e; background-color: var(--warn-soft); }
   color: var(--ink-2); display: grid; place-items: center; transition: background .12s;
 }
 .pk-nav:hover { background: var(--field); color: var(--ink); }
+.pk-navs { display: inline-flex; gap: 2px; }
+.pk-navs .pk-nav { width: 30px; }
 .pk-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
 .pk-wd { text-align: center; font-size: 12px; font-weight: 600; color: var(--ink-3); padding: 4px 0 6px; }
 .pk-wd.sun { color: #d0503a; }

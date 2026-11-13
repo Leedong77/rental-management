@@ -92,7 +92,7 @@ export default function Buildings() {
               <div className="scroll-x">
                 <table>
                   <thead>
-                    <tr><th>호실</th><th>상태</th><th>임차인</th><th className="r">보증금</th><th className="r">월세</th><th>만료</th><th></th></tr>
+                    <tr><th>호실</th><th>상태</th><th>임차인</th><th>계약 만료</th><th className="r">보증금</th><th className="r">월세</th><th></th></tr>
                   </thead>
                   <tbody>
                     {us.map((u) => (
@@ -108,9 +108,9 @@ export default function Buildings() {
                             : <Badge>{u.start_date.slice(5).replace('-', '.')} 입주 예정</Badge>}
                         </td>
                         <td>{u.contract_id ? <Link className="strong" to={`/contracts/${u.contract_id}`}>{u.biz_name || u.tenant_name}</Link> : <span className="muted">–</span>}</td>
+                        <td className="nowrap">{u.contract_id ? <>{u.end_date.replaceAll('-', '.')} <span style={{ marginLeft: 6 }}>{dday(u.days_left)}</span></> : <span className="muted">–</span>}</td>
                         <td className="r">{u.contract_id ? <Won v={u.deposit} man /> : <span className="muted">–</span>}</td>
                         <td className="r">{u.contract_id ? <Won v={u.rent} /> : <span className="muted">–</span>}</td>
-                        <td className="nowrap">{u.contract_id ? <>{u.end_date.replaceAll('-', '.')} <span style={{ marginLeft: 6 }}>{dday(u.days_left)}</span></> : <span className="muted">–</span>}</td>
                         <td className="act">
                           <RowMenu items={[
                             ['호실 수정', () => setModal({ kind: 'unit', item: u })],

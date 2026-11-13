@@ -96,21 +96,19 @@ function HometaxRecords({ month, records, summary, onRelink, onChange }) {
           <table className="ledger">
             <thead>
               <tr>
-                <th>작성일자</th><th>승인번호</th><th>공급받는자</th><th>사업자번호</th>
-                <th className="r">공급가액</th><th className="r">세액</th><th className="r">합계</th><th>종류</th><th>연결된 계약</th>
+                <th>공급받는자</th><th>작성일자</th><th>승인번호</th><th>연결된 계약</th>
+                <th className="r">공급가액</th><th className="r">세액</th><th className="r">합계</th>
               </tr>
             </thead>
             <tbody>
               {list.map((r) => (
                 <tr key={r.id}>
+                  <td>
+                    <span className="strong">{r.buyer_name || '–'}</span>
+                    <span className="sub">{fmtBiz(r.buyer_biz_no)}{/수정/.test(r.kind || '') && <span className="warn-text"> · 수정 계산서</span>}</span>
+                  </td>
                   <td className="nowrap">{dot(r.issue_date)}</td>
                   <td className="nowrap mono">{r.approval_no}</td>
-                  <td>{r.buyer_name || '–'}{r.buyer_ceo && <span className="sub">{r.buyer_ceo}</span>}</td>
-                  <td className="nowrap">{fmtBiz(r.buyer_biz_no)}</td>
-                  <td className="r"><Won v={r.supply} /></td>
-                  <td className="r"><Won v={r.vat} /></td>
-                  <td className="r strong"><Won v={r.total} /></td>
-                  <td className="muted nowrap">{(r.kind || '').split(' ')[0] || '–'}</td>
                   <td>
                     {r.contract_id ? (
                       <Link className="strong" to={`/contracts/${r.contract_id}`}>{r.biz_name || r.tenant_name}<span className="sub">{r.building_name} {r.unit_name}</span></Link>
@@ -123,6 +121,9 @@ function HometaxRecords({ month, records, summary, onRelink, onChange }) {
                       </select>
                     )}
                   </td>
+                  <td className="r"><Won v={r.supply} /></td>
+                  <td className="r"><Won v={r.vat} /></td>
+                  <td className="r strong"><Won v={r.total} /></td>
                 </tr>
               ))}
             </tbody>
@@ -132,7 +133,6 @@ function HometaxRecords({ month, records, summary, onRelink, onChange }) {
                 <td className="r"><Won v={list.reduce((s, r) => s + r.supply, 0)} /></td>
                 <td className="r"><Won v={list.reduce((s, r) => s + r.vat, 0)} /></td>
                 <td className="r"><Won v={list.reduce((s, r) => s + r.total, 0)} /></td>
-                <td colSpan={2} />
               </tr>
             </tfoot>
           </table>
@@ -270,7 +270,10 @@ export default function TaxInvoices() {
           <div className="scroll-x">
             <table>
               <thead>
-                <tr><th>공급받는자</th><th>작성일자</th><th className="r">공급가액</th><th className="r">세액</th><th>승인번호</th><th>PDF</th><th></th></tr>
+                <tr>
+                  <th>공급받는자</th><th>작성일자</th><th>승인번호</th>
+                  <th className="r">공급가액</th><th className="r">세액</th><th className="r">합계</th><th></th>
+                </tr>
               </thead>
               <tbody>
                 {issued.map((r) => (
@@ -282,15 +285,14 @@ export default function TaxInvoices() {
                         : <span className="sub">{r.building_name} {r.unit_name}</span>}
                     </td>
                     <td className="nowrap">{dot(r.issue_date)}</td>
+                    <td className="mono">{r.approval_no || <span className="muted">–</span>}</td>
                     <td className="r"><Won v={r.supply_amount} /></td>
                     <td className="r"><Won v={r.vat_amount} /></td>
-                    <td className="muted">{r.approval_no || '–'}</td>
-                    <td>
+                    <td className="r strong"><Won v={r.supply_amount + r.vat_amount} /></td>
+                    <td className="act">
                       {r.document_id
                         ? <a className="btn sm" href={`/api/documents/${r.document_id}/download`}>PDF 받기</a>
                         : <button className="btn sm ghost" onClick={() => setEdit(r)}>PDF 첨부</button>}
-                    </td>
-                    <td className="act">
                       <RowMenu items={[
                         ['수정', () => setEdit(r)],
                         ['발행 기록 취소', () => cancel(r), { danger: true }],

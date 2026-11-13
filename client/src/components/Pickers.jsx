@@ -33,7 +33,8 @@ export function Popover({ anchor, onClose, children, width, align = 'left' }) {
       const r = anchor.current.getBoundingClientRect();
       const h = ref.current?.offsetHeight || 360;
       const below = window.innerHeight - r.bottom;
-      const top = below < h + 12 && r.top > h + 12 ? r.top - h - 6 : r.bottom + 6;
+      let top = below < h + 12 && r.top > h + 12 ? r.top - h - 6 : r.bottom + 6;
+      top = Math.min(Math.max(8, top), window.innerHeight - h - 8); // 항상 화면 안에
       const want = align === 'right' ? r.right - width : r.left;
       const left = Math.min(Math.max(8, want), window.innerWidth - width - 8);
       setPos({ top, left });
@@ -58,16 +59,46 @@ export function Popover({ anchor, onClose, children, width, align = 'left' }) {
   );
 }
 
-/** 월 고르기 (연도 넘기기 + 12달) */
+const DoubleChevron = ({ dir }) => (
+  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+    <path d={dir === 'l' ? 'M12 6l-6 6 6 6M18 6l-6 6 6 6' : 'M6 6l6 6-6 6M12 6l6 6-6 6'} />
+  </svg>
+);
+
+/** 년도 고르기 (12년씩) */
+function YearGrid({ year, onPick }) {
+  const [start, setStart] = useState(year - (year % 12));
+  const now = new Date().getFullYear();
+  return (
+    <div className="pk">
+      <div className="pk-head">
+        <button type="button" className="pk-nav" onClick={() => setStart(start - 12)} aria-label="이전 12년"><DoubleChevron dir="l" /></button>
+        <div className="pk-title">{start} – {start + 11}</div>
+        <button type="button" className="pk-nav" onClick={() => setStart(start + 12)} aria-label="다음 12년"><DoubleChevron dir="r" /></button>
+      </div>
+      <div className="pk-months">
+        {Array.from({ length: 12 }, (_, i) => start + i).map((yy) => (
+          <button type="button" key={yy} className={'pk-m' + (yy === year ? ' on' : '') + (yy === now ? ' now' : '')} onClick={() => onPick(yy)}>
+            {yy}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** 월 고르기 (연도 넘기기 + 12달). 년도 글자를 누르면 년도표로 */
 function MonthGrid({ value, onPick, onToday }) {
   const [y, setY] = useState(Number((value || todayYmd()).slice(0, 4)));
+  const [years, setYears] = useState(false);
   const cur = value?.slice(0, 7);
   const now = todayYmd().slice(0, 7);
+  if (years) return <YearGrid year={y} onPick={(yy) => { setY(yy); setYears(false); }} />;
   return (
     <div className="pk">
       <div className="pk-head">
         <button type="button" className="pk-nav" onClick={() => setY(y - 1)} aria-label="이전 해"><Chevron dir="l" /></button>
-        <div className="pk-title">{y}년</div>
+        <button type="button" className="pk-title clickable" onClick={() => setYears(true)} title="년도 고르기">{y}년</button>
         <button type="button" className="pk-nav" onClick={() => setY(y + 1)} aria-label="다음 해"><Chevron dir="r" /></button>
       </div>
       <div className="pk-months">
@@ -112,9 +143,15 @@ function DayGrid({ value, onPick, onClear, month, onPickMonth }) {
   return (
     <div className="pk">
       <div className="pk-head">
-        <button type="button" className="pk-nav" onClick={() => shift(-1)} aria-label="이전 달"><Chevron dir="l" /></button>
-        <button type="button" className="pk-title clickable" onClick={() => setMode('months')}>{y}년 {m}월</button>
-        <button type="button" className="pk-nav" onClick={() => shift(1)} aria-label="다음 달"><Chevron dir="r" /></button>
+        <span className="pk-navs">
+          <button type="button" className="pk-nav" onClick={() => shift(-12)} aria-label="1년 전" title="1년 전"><DoubleChevron dir="l" /></button>
+          <button type="button" className="pk-nav" onClick={() => shift(-1)} aria-label="이전 달" title="이전 달"><Chevron dir="l" /></button>
+        </span>
+        <button type="button" className="pk-title clickable" onClick={() => setMode('months')} title="달·년도 고르기">{y}년 {m}월</button>
+        <span className="pk-navs">
+          <button type="button" className="pk-nav" onClick={() => shift(1)} aria-label="다음 달" title="다음 달"><Chevron dir="r" /></button>
+          <button type="button" className="pk-nav" onClick={() => shift(12)} aria-label="1년 뒤" title="1년 뒤"><DoubleChevron dir="r" /></button>
+        </span>
       </div>
       <div className="pk-grid">
         {WEEK.map((w, i) => <div key={w} className={'pk-wd' + (i === 0 ? ' sun' : i === 6 ? ' sat' : '')}>{w}</div>)}

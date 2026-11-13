@@ -73,6 +73,10 @@ function Row({ r, month, onSaved, onManual, onEdit }) {
         매월 {r.pay_day}일
         {dueHint && <small className={late ? 'neg' : ''}>{dueHint}</small>}
       </td>
+      <td>
+        {status}
+        {part && <span className="sub" style={{ marginTop: 4 }}>남은 <Won v={left} /></span>}
+      </td>
       <td className="r"><Won v={r.amount_due} /></td>
       <td className="r">
         <div className="pay-amt">
@@ -81,15 +85,10 @@ function Row({ r, month, onSaved, onManual, onEdit }) {
           {(r.paid_date || r.memo) && <small>{[r.paid_date && `${dot(r.paid_date).slice(5)} 입금`, r.memo].filter(Boolean).join(' · ')}</small>}
         </div>
       </td>
-      <td>
-        {status}
-        {part && <span className="sub" style={{ marginTop: 4 }}>남은 <Won v={left} /></span>}
-      </td>
       <td className="act">
-        {!paid && <button className="btn sm" onClick={() => onManual(r)}>입금 입력</button>}
         <RowMenu items={[
+          [paid ? '입금 더 넣기' : '입금 입력', () => onManual(r)],
           !paid && ['전액 완납 처리', quickPay],
-          paid && ['입금 더 넣기', () => onManual(r)],
           ['수정', () => onEdit(r)],
           r.amount_paid > 0 && ['0원으로 되돌리기', unpay, { danger: true }],
         ]} />
@@ -128,10 +127,6 @@ export default function Payments() {
     <div className="page">
       <PageHead title="월세 수납" sub="매달 할 일">
         <MonthPicker value={month} onChange={setMonth} />
-        <button className="btn" onClick={() => setManual({})}>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 5v14M5 12h14" /></svg>
-          직접 입력
-        </button>
         <button className="btn primary" onClick={() => setImportOpen(true)}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14" /></svg>
           은행 입금내역 가져오기
@@ -151,7 +146,7 @@ export default function Payments() {
         ) : (
           <table className="pay-table">
             <thead>
-              <tr><th>임차인</th><th>납부일</th><th className="r">청구</th><th className="r">받은 금액</th><th>상태</th><th></th></tr>
+              <tr><th>임차인</th><th>납부일</th><th>상태</th><th className="r">청구</th><th className="r">받은 금액</th><th></th></tr>
             </thead>
             <tbody>
               {shown.map((r) => <Row key={r.contract_id} r={r} month={month} onSaved={() => { reload(); reloadTx(); }} onManual={(x) => setManual({ preset: x })} onEdit={setEditing} />)}
@@ -164,14 +159,14 @@ export default function Payments() {
       {txs?.length > 0 && (
         <Section title={`${m}월분 입금 기록`} count={txs.length}>
           <table>
-            <thead><tr><th>입금일</th><th>방법</th><th>내용</th><th>임차인</th><th className="r">금액</th><th></th></tr></thead>
+            <thead><tr><th>임차인</th><th>입금일</th><th>방법</th><th>내용</th><th className="r">금액</th><th></th></tr></thead>
             <tbody>
               {txs.map((t) => (
                 <tr key={t.id}>
+                  <td><span className="strong">{t.biz_name || t.tenant_name}</span><span className="sub">{t.building_name} {t.unit_name}</span></td>
                   <td className="nowrap">{dot(t.tx_date)}</td>
                   <td>{t.bank === '직접 입력' ? <span className="tag">직접 입력</span> : <span className="muted">{t.bank || '은행'}</span>}</td>
                   <td className="muted">{t.description}</td>
-                  <td className="nowrap"><span className="strong">{t.biz_name || t.tenant_name}</span> <span className="muted">· {t.building_name} {t.unit_name}</span></td>
                   <td className="r"><Won v={t.amount} /></td>
                   <td className="act"><RowMenu items={[['이 입금 취소', () => undoTx(t), { danger: true }]]} /></td>
                 </tr>

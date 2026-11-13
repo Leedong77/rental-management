@@ -115,15 +115,15 @@ export default function ContractDetail() {
         <Section title="수납 기록" count={c.payments.length || undefined} actions={<Link to="/payments">월세 수납 →</Link>}>
           {c.payments.length === 0 ? <Empty>아직 수납 기록이 없습니다</Empty> : (
             <table>
-              <thead><tr><th>월</th><th className="r">청구</th><th className="r">입금</th><th>입금일</th><th></th></tr></thead>
+              <thead><tr><th>월</th><th>입금일</th><th>상태</th><th className="r">청구</th><th className="r">입금</th></tr></thead>
               <tbody>
                 {c.payments.map((p) => (
                   <tr key={p.id}>
                     <td className="nowrap">{dot(p.month)}</td>
+                    <td className="nowrap">{dot(p.paid_date) || <span className="muted">–</span>}</td>
+                    <td>{p.amount_paid >= p.amount_due ? <Badge tone="green">완납</Badge> : p.amount_paid > 0 ? <Badge tone="amber">일부</Badge> : <Badge tone="red">미납</Badge>}</td>
                     <td className="r"><Won v={p.amount_due} /></td>
                     <td className="r"><Won v={p.amount_paid} /></td>
-                    <td className="nowrap">{dot(p.paid_date)}</td>
-                    <td>{p.amount_paid >= p.amount_due ? <Badge tone="green">완납</Badge> : p.amount_paid > 0 ? <Badge tone="amber">일부</Badge> : <Badge tone="red">미납</Badge>}</td>
                   </tr>
                 ))}
               </tbody>

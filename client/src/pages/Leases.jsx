@@ -79,8 +79,8 @@ export default function Leases() {
           <table>
             <thead>
               <tr>
-                <th>임차인</th><th>호실</th><th>계약기간</th>
-                <th className="r">보증금</th><th className="r">월세</th><th className="r">관리비</th><th>납부일</th><th>{tab === 'active' ? '만료' : '상태'}</th>
+                <th>임차인</th><th>호실</th><th>계약기간</th><th>납부일</th><th>{tab === 'active' ? '만료' : '상태'}</th>
+                <th className="r">보증금</th><th className="r">월세</th><th className="r">관리비</th>
               </tr>
             </thead>
             <tbody>
@@ -92,11 +92,11 @@ export default function Leases() {
                   </td>
                   <td className="nowrap">{c.building_name} {c.unit_name}</td>
                   <td className="nowrap">{c.start_date.replaceAll('-', '.')} – {c.end_date.replaceAll('-', '.')}</td>
+                  <td className="nowrap">매월 {c.pay_day}일</td>
+                  <td>{state(c)}</td>
                   <td className="r"><Won v={c.deposit} man /></td>
                   <td className="r"><Won v={c.rent} /></td>
                   <td className="r"><Won v={c.mgmt_fee} /></td>
-                  <td className="nowrap">{c.pay_day}일</td>
-                  <td>{state(c)}</td>
                 </tr>
               ))}
             </tbody>

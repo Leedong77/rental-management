@@ -124,7 +124,7 @@ export default function Moveouts() {
         {shownPast.length === 0 ? <Empty>{tab === 'waiting' ? '돌려줄 보증금이 없습니다' : '퇴실 기록이 없습니다'}</Empty> : (
           <div className="scroll-x">
             <table>
-              <thead><tr><th>임차인</th><th>퇴실일</th><th>점검</th><th className="r">보증금</th><th className="r">공제</th><th className="r">돌려줄 금액</th><th>반환</th><th></th></tr></thead>
+              <thead><tr><th>임차인</th><th>퇴실일</th><th>점검</th><th>보증금 반환</th><th className="r">보증금</th><th className="r">공제</th><th className="r">돌려줄 금액</th><th></th></tr></thead>
               <tbody>
                 {shownPast.map((m) => {
                   const done = CHECKLIST.filter(([k]) => m.checklist[k]).length;
@@ -133,10 +133,10 @@ export default function Moveouts() {
                       <td><span className="strong">{tenantLabel(m)}</span><span className="sub">{m.building_name} {m.unit_name}</span>{m.memo && <span className="sub note-line">특이사항 · {firstLine(m.memo)}</span>}</td>
                       <td className="nowrap">{dot(m.moveout_date)}</td>
                       <td>{done === CHECKLIST.length ? <Badge tone="green">완료</Badge> : <Badge tone="amber">{done} / {CHECKLIST.length}</Badge>}</td>
+                      <td>{m.refunded_date ? <Badge tone="green">{dot(m.refunded_date)} 완료</Badge> : <Badge tone="red">대기</Badge>}</td>
                       <td className="r"><Won v={m.deposit} /></td>
                       <td className="r">{m.deduction ? <Won v={m.deduction} /> : <span className="muted">–</span>}</td>
                       <td className="r strong"><Won v={m.refund_amount} /></td>
-                      <td>{m.refunded_date ? <span className="muted nowrap">{dot(m.refunded_date)}</span> : <Badge tone="red">대기</Badge>}</td>
                       <td className="r"><button className="btn sm" onClick={(e) => { e.stopPropagation(); openDetail(m); }}>상세보기</button></td>
                     </tr>
                   );

@@ -84,7 +84,7 @@ export default function BankImport({ onClose, onDone }) {
           </div>
           <div className="scroll-box">
             <table>
-              <thead><tr><th></th><th>입금일</th><th>내용</th><th className="r">금액</th><th>호실 / 임차인</th><th>귀속 월</th></tr></thead>
+              <thead><tr><th></th><th>입금일</th><th>통장 내용</th><th>연결할 계약</th><th>귀속 월</th><th className="r">금액</th></tr></thead>
               <tbody>
                 {shown.map(({ r, i }) => (
                   <tr key={r.hash} className={r.duplicate ? 'dim' : ''}>
@@ -95,7 +95,6 @@ export default function BankImport({ onClose, onDone }) {
                     </td>
                     <td className="nowrap">{r.tx_date}</td>
                     <td className="small">{r.description}</td>
-                    <td className="r nowrap">{won(r.amount)}</td>
                     <td>
                       <select
                         value={r.contract_id || ''}
@@ -121,6 +120,7 @@ export default function BankImport({ onClose, onDone }) {
                       )}
                     </td>
                     <td>{r.duplicate ? <span className="muted nowrap">{r.month.replace('-', '.')}</span> : <MonthInput value={r.month} onChange={(x) => upd(i, { month: x })} />}</td>
+                    <td className="r nowrap strong">{won(r.amount)}</td>
                   </tr>
                 ))}
               </tbody>
