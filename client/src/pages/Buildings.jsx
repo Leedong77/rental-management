@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useFetch, PageHead, Section, Modal, Form, Empty, Badge, Won, dday } from '../ui.jsx';
+import { useFetch, PageHead, Section, Modal, Form, Empty, Badge, Won, dday, RowMenu } from '../ui.jsx';
 import { api } from '../api.js';
 
 const B_FIELDS = [
@@ -53,7 +53,7 @@ export default function Buildings() {
   }
 
   if (!buildings || !units) return null;
-  const occupied = units.filter((u) => u.contract_id).length;
+  const occupied = units.filter((u) => u.occupied_now).length;
   return (
     <div className="page">
       <PageHead title="건물·호실" sub={`${buildings.length}개 건물 · ${units.length}실 중 ${occupied}실 입주`}>
@@ -72,9 +72,11 @@ export default function Buildings() {
             count={`${b.occupied} / ${b.unit_count}실`}
             actions={
               <>
-                <button className="link-btn" onClick={() => setModal({ kind: 'unit', item: { building_id: b.id } })}>호실 추가</button>
-                <button className="link-btn" onClick={() => setModal({ kind: 'building', item: b })}>건물 정보</button>
-                <button className="link-btn danger" onClick={() => remove('building', b)}>삭제</button>
+                <button className="btn sm" onClick={() => setModal({ kind: 'unit', item: { building_id: b.id } })}>호실 추가</button>
+                <RowMenu items={[
+                  ['건물 정보 수정', () => setModal({ kind: 'building', item: b })],
+                  ['건물 삭제', () => remove('building', b), { danger: true }],
+                ]} />
               </>
             }
           >
@@ -99,14 +101,21 @@ export default function Buildings() {
                           <span className="strong">{u.name}</span>
                           {(u.floor || u.area || u.memo) && <span className="sub">{[u.floor && `${u.floor}층`, u.area, u.memo].filter(Boolean).join(' · ')}</span>}
                         </td>
-                        <td>{u.contract_id ? <Badge tone="green">입주</Badge> : <Badge>공실</Badge>}</td>
+                        <td>
+                          {!u.contract_id ? <Badge>공실</Badge>
+                            : u.moveout_date ? <Badge tone="amber">{u.moveout_date.slice(5).replace('-', '.')} 퇴실 예정</Badge>
+                            : u.occupied_now ? <Badge tone="green">입주</Badge>
+                            : <Badge>{u.start_date.slice(5).replace('-', '.')} 입주 예정</Badge>}
+                        </td>
                         <td>{u.contract_id ? <Link className="strong" to={`/contracts/${u.contract_id}`}>{u.biz_name || u.tenant_name}</Link> : <span className="muted">–</span>}</td>
                         <td className="r">{u.contract_id ? <Won v={u.deposit} man /> : <span className="muted">–</span>}</td>
                         <td className="r">{u.contract_id ? <Won v={u.rent} /> : <span className="muted">–</span>}</td>
                         <td className="nowrap">{u.contract_id ? <>{u.end_date.replaceAll('-', '.')} <span style={{ marginLeft: 6 }}>{dday(u.days_left)}</span></> : <span className="muted">–</span>}</td>
-                        <td className="row-actions">
-                          <button className="link-btn" onClick={() => setModal({ kind: 'unit', item: u })}>수정</button>
-                          <button className="link-btn danger" style={{ marginLeft: 12 }} onClick={() => remove('unit', u)}>삭제</button>
+                        <td className="act">
+                          <RowMenu items={[
+                            ['호실 수정', () => setModal({ kind: 'unit', item: u })],
+                            ['호실 삭제', () => remove('unit', u), { danger: true }],
+                          ]} />
                         </td>
                       </tr>
                     ))}

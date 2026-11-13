@@ -8,6 +8,8 @@ const DEPOSIT_H = /(입금액|입금금액|맡기신금액|입금\(원\)|^입금
 const WITHDRAW_H = /(출금|찾으신|지급)/;
 const BALANCE_H = /잔액/;
 const SKIP_H = /(거래점|취급점|처리점|시간|구분|번호|no\.?$|순번|메모$|^$)/i;
+const AMOUNT_H = /^(거래금액|금액|거래액)(\(원\))?$/;
+const TYPE_H = /^(구분|입출금구분|입출구분|거래구분)$/;
 
 export const clean = (v) => String(v ?? '').replace(/\s+/g, '');
 
@@ -60,30 +62,48 @@ export function parseBankFile(buffer) {
 
 function parseRows(rows) {
   // 1) 제목 줄 찾기
+  //   보통: 입금액 칸이 따로 있음
+  //   일부 은행: "구분(입금/출금)" + "거래금액" 한 칸
   let hi = -1;
   for (let i = 0; i < Math.min(rows.length, 40); i++) {
     const cells = rows[i].map(clean);
-    if (cells.some((c) => DATE_H.test(c)) && cells.some((c) => DEPOSIT_H.test(c))) { hi = i; break; }
+    if (!cells.some((c) => DATE_H.test(c))) continue;
+    if (cells.some((c) => DEPOSIT_H.test(c)) || cells.some((c) => AMOUNT_H.test(c))) { hi = i; break; }
   }
   if (hi < 0) return null;
   const head = rows[hi].map(clean);
   const dateCol = head.findIndex((c) => DATE_H.test(c));
+  const timeCol = head.findIndex((c, i) => i !== dateCol && /시간/.test(c));
   const depCol = head.findIndex((c) => DEPOSIT_H.test(c));
+  const amtCol = depCol < 0 ? head.findIndex((c) => AMOUNT_H.test(c)) : -1;
+  const typeCol = depCol < 0 ? head.findIndex((c) => TYPE_H.test(c)) : -1;
   const balCol = head.findIndex((c) => BALANCE_H.test(c));
   // 적요·내용·입금자 등 나머지 글자 칸은 모두 합쳐서 "내용"으로 사용
   const textCols = head
     .map((c, i) => i)
-    .filter((i) => i !== dateCol && i !== depCol && i !== balCol && !WITHDRAW_H.test(head[i]) && !SKIP_H.test(head[i]));
+    .filter((i) => ![dateCol, timeCol, depCol, amtCol, typeCol, balCol].includes(i) && !WITHDRAW_H.test(head[i]) && !SKIP_H.test(head[i]));
 
   const out = [];
   for (const r of rows.slice(hi + 1)) {
-    const amount = toNumber(r[depCol]);
+    let amount;
+    if (depCol >= 0) {
+      amount = toNumber(r[depCol]);
+    } else {
+      const v = toNumber(r[amtCol]);
+      if (typeCol >= 0) {
+        const type = String(r[typeCol] ?? '');
+        amount = /입금|입|받/.test(type) && !/출금|지급/.test(type) ? Math.abs(v) : 0;
+      } else {
+        amount = v; // 구분 칸이 없으면 + 는 입금, - 는 출금
+      }
+    }
     const date = toDate(r[dateCol]);
     if (!date || amount <= 0) continue;
     const description = textCols.map((i) => String(r[i] ?? '').trim()).filter(Boolean).join(' / ');
     const balance = balCol >= 0 ? toNumber(r[balCol]) : null;
     const rawDate = String(r[dateCol] instanceof Date ? r[dateCol].toISOString() : r[dateCol]);
-    const hash = crypto.createHash('sha1').update([rawDate, amount, description, balance].join('|')).digest('hex');
+    const time = timeCol >= 0 ? String(r[timeCol] ?? '') : '';
+    const hash = crypto.createHash('sha1').update([rawDate, time, amount, description, balance].join('|')).digest('hex');
     out.push({ tx_date: date, amount, description, balance, hash });
   }
   return out;

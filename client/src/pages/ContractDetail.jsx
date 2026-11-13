@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate, useParams, Link } from 'react-router-dom';
-import { useFetch, PageHead, Section, Stats, Stat, Modal, Form, Empty, Badge, Won, dday } from '../ui.jsx';
-import { api, man } from '../api.js';
+import { useFetch, PageHead, Section, Stats, Stat, Modal, Form, Empty, Badge, Won, dday, Confirm, RowMenu } from '../ui.jsx';
+import { api, man, todayStr } from '../api.js';
 import { ContractModal, TenantModal, splitVat, tenantLabel } from '../lease.jsx';
 import MoveoutForm from '../components/MoveoutForm.jsx';
 import { Uploader, DocList } from '../components/Docs.jsx';
@@ -25,20 +25,22 @@ export default function ContractDetail() {
     nav('/tenants');
   }
   async function renew(v) {
-    await api.post(`/contracts/${c.id}/renew`, v);
+    const next = await api.post(`/contracts/${c.id}/renew`, v);
     setModal(null);
-    reload();
+    nav(`/contracts/${next.id}`);
   }
   async function cancelMoveout() {
     if (!confirm('퇴실 기록을 지우고 계약을 다시 "계약 중"으로 돌릴까요?')) return;
     await api.del(`/moveouts/${c.id}`);
     reload();
   }
-  const nextEnd = (() => {
-    const d = new Date(c.end_date);
-    d.setFullYear(d.getFullYear() + 1);
-    return d.toISOString().slice(0, 10);
+  // 연장: 기존 종료일 다음 날부터 1년
+  const nextStart = (() => {
+    const d = new Date(c.end_date + 'T00:00:00');
+    d.setDate(d.getDate() + 1);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   })();
+  const nextEnd = `${Number(c.end_date.slice(0, 4)) + 1}${c.end_date.slice(4)}`.replace(/-02-29$/, '-02-28');
   const close = () => setModal(null);
   const saved = () => { setModal(null); reload(); };
 
@@ -48,10 +50,10 @@ export default function ContractDetail() {
         title={tenantLabel(t)}
         sub={<><Link to="/tenants" className="back">임차인·계약</Link> <span className="muted">/</span> {c.building_name} {c.unit_name}</>}
       >
-        {active ? dday(c.days_left) : <Badge>종료</Badge>}
+        {active ? dday(c.days_left) : c.moveout && c.moveout.moveout_date >= todayStr() ? <Badge tone="amber">{dot(c.moveout.moveout_date)} 퇴실 예정</Badge> : <Badge>종료</Badge>}
         <span style={{ width: 8 }} />
         {active && <button className="btn" onClick={() => setModal('renew')}>계약 연장</button>}
-        {active && <button className="btn primary" onClick={() => setModal('moveout')}>퇴실 처리</button>}
+        {active && <button className="btn primary" onClick={() => setModal('askMoveout')}>퇴실 처리</button>}
       </PageHead>
 
       <Stats>
@@ -97,7 +99,7 @@ export default function ContractDetail() {
       {c.moveout && (
         <Section
           title="퇴실"
-          actions={<><button className="link-btn" onClick={() => setModal('moveout')}>수정</button><button className="link-btn danger" onClick={cancelMoveout}>퇴실 취소</button></>}
+          actions={<RowMenu items={[['퇴실 정보 수정', () => setModal('moveout')], ['퇴실 취소', cancelMoveout, { danger: true }]]} />}
         >
           <dl className="info">
             <dt>퇴실일</dt><dd>{dot(c.moveout.moveout_date)}</dd>
@@ -105,6 +107,7 @@ export default function ContractDetail() {
             <dt>반환 보증금</dt><dd><Won v={c.moveout.refund_amount} /></dd>
             <dt>반환일</dt><dd>{c.moveout.refunded_date ? dot(c.moveout.refunded_date) : <Badge tone="amber">반환 대기</Badge>}</dd>
           </dl>
+          {c.moveout.memo && <div className="note-box"><b>퇴실 특이사항</b>{c.moveout.memo}</div>}
         </Section>
       )}
 
@@ -176,6 +179,9 @@ export default function ContractDetail() {
       {modal === 'tenant' && <TenantModal tenant={t} onClose={close} onSaved={saved} />}
       {modal === 'renew' && (
         <Modal title="계약 연장" sub={`지금: ${dot(c.end_date)}까지 · ${man(c.deposit)} / ${man(c.rent)}`} onClose={close}>
+          <div className="callout">
+            새 계약이 <b>{dot(nextStart)}</b>부터 시작돼요. 그 전 달까지는 지금 금액, 그 뒤로는 새 금액으로 계산됩니다.
+          </div>
           <Form
             fields={[
               { name: 'end_date', label: '새 종료일', type: 'date', required: true, full: true },
@@ -189,6 +195,22 @@ export default function ContractDetail() {
             submitLabel="연장"
           />
         </Modal>
+      )}
+      {modal === 'askMoveout' && (
+        <Confirm
+          title={`${tenantLabel(t)} 퇴실 처리할까요?`}
+          tone="warn"
+          confirmLabel="퇴실 처리"
+          onCancel={close}
+          onConfirm={() => setModal('moveout')}
+        >
+          퇴실일과 보증금 정산, 특이사항을 입력하는 창이 열려요.
+          <div className="box">
+            <div><span>호실</span><b>{c.building_name} {c.unit_name}</b></div>
+            <div><span>계약 종료일</span><b>{dot(c.end_date)}</b></div>
+            <div><span>보증금</span><b><Won v={c.deposit} /></b></div>
+          </div>
+        </Confirm>
       )}
       {modal === 'moveout' && (
         <Modal title="퇴실 처리" sub={`${c.building_name} ${c.unit_name} · ${tenantLabel(t)}`} onClose={close} wide>

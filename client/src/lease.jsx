@@ -35,14 +35,17 @@ export const TENANT_FIELDS = [
   { name: 'memo', label: '메모', type: 'textarea', full: true },
 ];
 
-export function contractFields(units, current, { allUnits = false } = {}) {
+export function contractFields(units, current) {
   return [
     { name: 's_unit', type: 'section', label: '호실과 기간' },
     {
       name: 'unit_id', label: '호실', type: 'select', required: true, full: true,
-      options: units
-        .filter((u) => allUnits || !u.contract_id || u.contract_id === current?.id)
-        .map((u) => ({ value: u.id, label: `${u.building_name} ${u.name}` })),
+      options: units.map((u) => ({
+        value: u.id,
+        label: `${u.building_name} ${u.name}` + (u.contract_id && u.contract_id !== current?.id
+          ? ` · ${u.biz_name || u.tenant_name}${u.moveout_date ? ` (${u.moveout_date.slice(5).replace('-', '/')} 퇴실 예정)` : u.occupied_now ? ' 입주 중' : ' 입주 예정'}`
+          : ' · 비어 있음'),
+      })),
     },
     { name: 'start_date', label: '시작일', type: 'date', required: true },
     { name: 'end_date', label: '종료일', type: 'date', required: true },
@@ -153,14 +156,20 @@ export function NewLeaseModal({ presetTenantId, onClose, onSaved }) {
       });
       if (files.length) {
         const unit = units.find((u) => String(u.id) === String(v.unit_id));
+        // 파일 이름으로 분류를 짐작해서 종류별로 나눠 올림
+        const guess = (n) => (/사업자/.test(n) ? '사업자등록증' : /신분증|주민|면허/.test(n) ? '신분증 사본' : /등기/.test(n) ? '등기부등본' : /사진|.(jpe?g|png|heic)$/i.test(n) ? '입주 사진' : '계약서');
+        const groups = {};
+        files.forEach((f) => (groups[guess(f.name)] ||= []).push(f));
+        for (const [category, list] of Object.entries(groups)) {
         const fd = new FormData();
-        files.forEach((f) => fd.append('files', f));
-        fd.append('category', '계약서');
+        list.forEach((f) => fd.append('files', f));
+        fd.append('category', category);
         fd.append('contract_id', res.id);
         fd.append('tenant_id', res.tenant_id);
         fd.append('unit_id', v.unit_id);
         if (unit) fd.append('building_id', unit.building_id);
         await api.post('/documents', fd);
+        }
       }
       onSaved(res);
     } finally {
@@ -168,7 +177,7 @@ export function NewLeaseModal({ presetTenantId, onClose, onSaved }) {
     }
   }
 
-  const vacant = units.filter((u) => !u.contract_id);
+  const vacant = units.filter((u) => !u.contract_id || u.moveout_date);
   return (
     <Modal title="새 계약" sub="임차인과 계약을 한 번에 등록합니다" onClose={onClose} wide>
       <form className="form" onSubmit={submit}>
@@ -202,7 +211,7 @@ export function NewLeaseModal({ presetTenantId, onClose, onSaved }) {
             TENANT_FIELDS.filter((f) => f.name !== 'memo').map((f) => <Field key={f.name} f={f} v={v} set={set} />)
           )}
           {!past && vacant.length === 0 && <div className="callout full">빈 호실이 없습니다. 건물·호실에서 호실을 먼저 추가하세요.</div>}
-          {contractFields(units, null, { allUnits: past }).map((f) => <Field key={f.name} f={f} v={v} set={set} />)}
+          {contractFields(units, null).map((f) => <Field key={f.name} f={f} v={v} set={set} />)}
           <div className="form-section full">계약서 첨부<span>PDF, 한글(hwp), 워드, 사진 등 · 여러 개 가능</span></div>
           <div className="full"><FilePicker files={files} onChange={setFiles} /></div>
         </div>

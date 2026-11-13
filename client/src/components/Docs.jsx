@@ -1,8 +1,8 @@
 import React, { useRef, useState } from 'react';
 import { api, fileSize } from '../api.js';
-import { Empty } from '../ui.jsx';
+import { Empty, RowMenu } from '../ui.jsx';
 
-export const DOC_CATEGORIES = ['계약서', '신분증 사본', '등기부등본', '퇴실 사진', '입주 사진', '영수증', '기타'];
+export const DOC_CATEGORIES = ['계약서', '사업자등록증', '신분증 사본', '등기부등본', '입주 사진', '퇴실 사진', '영수증', '기타'];
 
 export function Uploader({ link = {}, onDone, compact }) {
   const ref = useRef();
@@ -70,9 +70,12 @@ export function DocList({ docs, onChange, showLinks }) {
             )}
             <td className="muted nowrap">{fileSize(d.size)}</td>
             <td className="muted nowrap">{d.uploaded_at?.slice(0, 10).replaceAll('-', '.')}</td>
-            <td className="row-actions">
-              <a className="btn sm" href={`/api/documents/${d.id}/download`}>다운로드</a>{' '}
-              <button className="btn sm ghost danger" onClick={() => remove(d)}>삭제</button>
+            <td className="act">
+              <a className="btn sm" href={`/api/documents/${d.id}/download`}>내려받기</a>
+              <RowMenu items={[
+                ['새 창에서 보기', () => window.open(`/api/documents/${d.id}/download?inline=1`, '_blank')],
+                ['삭제', () => remove(d), { danger: true }],
+              ]} />
             </td>
           </tr>
         ))}

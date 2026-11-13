@@ -16,9 +16,11 @@ const app = express();
 app.use(express.json());
 
 // ---------- helpers ----------
-const all = (sql, ...p) => db.prepare(sql).all(...p);
-const get = (sql, ...p) => db.prepare(sql).get(...p);
-const run = (sql, ...p) => db.prepare(sql).run(...p);
+// 빈 값(undefined)이 들어와도 오류 대신 "없음"(null)으로 처리
+const safe = (p) => p.map((v) => (v === undefined ? null : v));
+const all = (sql, ...p) => db.prepare(sql).all(...safe(p));
+const get = (sql, ...p) => db.prepare(sql).get(...safe(p));
+const run = (sql, ...p) => db.prepare(sql).run(...safe(p));
 const nn = (v) => (v === undefined || v === '' ? null : v);
 const num = (v) => (v === undefined || v === null || v === '' ? 0 : Number(v));
 const pick = (body, keys) => keys.map((k) => nn(body[k]));
@@ -50,6 +52,11 @@ const thisMonth = () => today().slice(0, 7);
 // - 시작한 달부터
 // - 계약 중이면 끝나는 날이 지나도 계속 (묵시적 갱신, 퇴실 처리 전까지)
 // - 종료된 계약은 퇴실일(없으면 종료일)이 있는 달까지
+// 퇴실일(없으면 종료일). 계약 중이면 끝이 정해지지 않은 것으로 본다
+const EFF_END = (a) => `CASE WHEN ${a}.status='active' THEN '9999-12-31' ELSE COALESCE((SELECT mo.moveout_date FROM moveouts mo WHERE mo.contract_id=${a}.id), ${a}.end_date) END`;
+// 오늘 그 호실에 실제로 들어와 있는 계약
+const OCCUPYING = (a) => `(${a}.start_date <= app_today() AND ${EFF_END(a)} >= app_today())`;
+
 const COVERS = `(substr(c.start_date,1,7) <= ? AND (c.status='active' OR
   substr(COALESCE((SELECT mo.moveout_date FROM moveouts mo WHERE mo.contract_id=c.id), c.end_date),1,7) >= ?))`;
 
@@ -58,7 +65,7 @@ app.get('/api/buildings', (req, res) => {
   res.json(
     all(`SELECT b.*,
       (SELECT COUNT(*) FROM units u WHERE u.building_id=b.id) unit_count,
-      (SELECT COUNT(*) FROM units u JOIN contracts c ON c.unit_id=u.id AND c.status='active' WHERE u.building_id=b.id) occupied
+      (SELECT COUNT(*) FROM units u WHERE u.building_id=b.id AND EXISTS (SELECT 1 FROM contracts c WHERE c.unit_id=u.id AND ${OCCUPYING('c')})) occupied
       FROM buildings b ORDER BY b.name`)
   );
 });
@@ -72,10 +79,13 @@ app.use('/api/buildings', crud('buildings', [
 app.get('/api/units', (req, res) => {
   res.json(
     all(`SELECT u.*, b.name building_name,
-      c.id contract_id, c.end_date, c.rent, c.deposit, t.name tenant_name, t.biz_name,
-      CAST(julianday(c.end_date) - julianday(app_today()) AS INTEGER) days_left
+      c.id contract_id, c.start_date, c.end_date, c.rent, c.deposit, c.status contract_status, t.name tenant_name, t.biz_name,
+      CAST(julianday(c.end_date) - julianday(app_today()) AS INTEGER) days_left,
+      (SELECT mo.moveout_date FROM moveouts mo WHERE mo.contract_id=c.id) moveout_date,
+      CASE WHEN c.id IS NOT NULL AND ${OCCUPYING('c')} THEN 1 ELSE 0 END occupied_now
       FROM units u JOIN buildings b ON b.id=u.building_id
-      LEFT JOIN contracts c ON c.unit_id=u.id AND c.status='active'
+      LEFT JOIN contracts c ON c.id = (SELECT c2.id FROM contracts c2 WHERE c2.unit_id=u.id AND ${EFF_END('c2')} >= app_today()
+                                       ORDER BY c2.start_date LIMIT 1)
       LEFT JOIN tenants t ON t.id=c.tenant_id
       ORDER BY b.name, u.name`)
   );
@@ -99,6 +109,7 @@ app.use('/api/tenants', crud('tenants', [
 // ---------- contracts ----------
 const CONTRACT_SELECT = `SELECT c.*, u.name unit_name, b.name building_name, b.id building_id,
   t.name tenant_name, t.phone tenant_phone, t.biz_name, t.biz_no, t.email, t.tenant_type,
+  (SELECT mo.moveout_date FROM moveouts mo WHERE mo.contract_id=c.id) moveout_date,
   CAST(julianday(c.end_date) - julianday(app_today()) AS INTEGER) days_left
   FROM contracts c JOIN units u ON u.id=c.unit_id JOIN buildings b ON b.id=u.building_id
   JOIN tenants t ON t.id=c.tenant_id`;
@@ -173,14 +184,34 @@ app.delete('/api/contracts/:id', (req, res) => {
   run('DELETE FROM contracts WHERE id=?', req.params.id);
   res.json({ ok: true });
 });
-// 계약 연장(갱신): 기존 계약 종료일/금액 수정
+// 계약 연장(갱신): 새 기간을 새 계약으로 만든다
+//  - 기존 계약은 원래 종료일까지 그대로 끝남 → 연장 전 달은 옛 금액, 연장 후 달은 새 금액으로 계산됨
+//  - 새 계약은 기존 종료일 다음 날부터
+const nextDay = (ymd) => {
+  const d = new Date(ymd + 'T00:00:00');
+  d.setDate(d.getDate() + 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
 app.post('/api/contracts/:id/renew', (req, res) => {
   const { end_date, deposit, rent, mgmt_fee } = req.body;
   const cur = get('SELECT * FROM contracts WHERE id=?', req.params.id);
   if (!cur) return res.status(404).json({ error: '계약을 찾을 수 없습니다' });
-  if (!isDate(end_date) || end_date < cur.start_date) return res.status(400).json({ error: '새 종료일을 확인하세요' });
-  run('UPDATE contracts SET end_date=?, deposit=?, rent=?, mgmt_fee=? WHERE id=?', end_date, num(deposit), num(rent), num(mgmt_fee), req.params.id);
-  res.json(get('SELECT * FROM contracts WHERE id=?', req.params.id));
+  if (cur.status !== 'active') return res.status(400).json({ error: '계약 중인 계약만 연장할 수 있습니다' });
+  const start = nextDay(cur.end_date);
+  if (!isDate(end_date) || end_date < start) return res.status(400).json({ error: `새 종료일은 ${start} 이후여야 합니다` });
+  db.exec('BEGIN');
+  try {
+    run(`UPDATE contracts SET status='ended' WHERE id=?`, cur.id);
+    const id = run(
+      `INSERT INTO contracts (${C_FIELDS.join(',')}, status) VALUES (${C_FIELDS.map(() => '?').join(',')}, 'active')`,
+      ...C_FIELDS.map((f) => ({ start_date: start, end_date, deposit: num(deposit), rent: num(rent), mgmt_fee: num(mgmt_fee) }[f] ?? cur[f]))
+    ).lastInsertRowid;
+    db.exec('COMMIT');
+    res.json(get('SELECT * FROM contracts WHERE id=?', id));
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
 });
 
 // ---------- leases (임차인 + 계약 묶음) ----------
@@ -255,7 +286,9 @@ app.put('/api/payments', (req, res) => {
 // ---------- moveouts (퇴실) ----------
 app.get('/api/moveouts', (req, res) => {
   res.json(
-    all(`SELECT m.*, c.deposit, c.end_date, u.name unit_name, b.name building_name, t.name tenant_name
+    all(`SELECT m.*, c.deposit, c.start_date, c.end_date, c.rent, c.mgmt_fee, c.unit_id, c.tenant_id,
+        u.name unit_name, b.name building_name, t.name tenant_name, t.biz_name, t.phone tenant_phone,
+        (SELECT COALESCE(SUM(MAX(p.amount_due - p.amount_paid, 0)), 0) FROM payments p WHERE p.contract_id=c.id) unpaid_total
       FROM moveouts m JOIN contracts c ON c.id=m.contract_id JOIN units u ON u.id=c.unit_id
       JOIN buildings b ON b.id=u.building_id JOIN tenants t ON t.id=c.tenant_id
       ORDER BY m.moveout_date DESC`).map((m) => ({ ...m, checklist: JSON.parse(m.checklist || '{}') }))
@@ -363,13 +396,14 @@ function taxRows(month) {
     `SELECT c.id contract_id, c.rent, c.vat_included, c.status,
       u.name unit_name, b.id building_id, b.name building_name, b.owner_biz_no,
       t.id tenant_id, t.name tenant_name, t.tenant_type, t.biz_name, t.biz_no, t.ceo_name, t.email,
-      i.id invoice_id, i.issue_date, i.supply_amount, i.vat_amount, i.approval_no, i.document_id, i.memo
+      i.id invoice_id, i.issue_date, i.supply_amount, i.vat_amount, i.approval_no, i.document_id, i.memo,
+      (SELECT COUNT(*) FROM hometax_records h WHERE h.contract_id=c.id AND h.month=? AND h.supply < 0) corrections
      FROM contracts c JOIN units u ON u.id=c.unit_id JOIN buildings b ON b.id=u.building_id
      JOIN tenants t ON t.id=c.tenant_id
      LEFT JOIN tax_invoices i ON i.contract_id=c.id AND i.month=?
      WHERE i.id IS NOT NULL OR (c.tax_invoice=1 AND ${COVERS})
      ORDER BY b.name, u.name`,
-    month, month, month
+    month, month, month, month
   );
   return rows.map((r) => {
     const calc = splitVat(r.rent, r.vat_included);
@@ -436,6 +470,8 @@ function matchInvoice(it, contracts) {
   if (hits.length !== 1) return { ...r, status: hits.length ? 'ambiguous' : 'unmatched', candidates: hits.map((c) => c.contract_id) };
 
   const c = hits[0];
+  // 수정(마이너스) 세금계산서: 원본만 보관하고 계약에 표시만 한다 (발행 기록을 덮어쓰지 않음)
+  if (r.warnings.some((w) => w.startsWith('수정'))) return { ...r, contract_id: c.contract_id, status: 'modified' };
   if (c.supply !== it.supply || c.vat !== it.vat) r.warnings.push(`계약 금액(공급가액 ${c.supply.toLocaleString()})과 다름`);
   if (c.start_date.slice(0, 7) > month || c.end_date.slice(0, 7) < month) r.warnings.push('계약기간 밖의 달');
   const existing = get('SELECT * FROM tax_invoices WHERE contract_id=? AND month=?', c.contract_id, month);
@@ -504,7 +540,7 @@ app.post('/api/tax-invoices/import', (req, res) => {
            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
           r.approval_no, r.issue_date, r.issue_date.slice(0, 7), nn(r.supplier_biz_no), nn(r.buyer_biz_no), nn(r.buyer_name),
           nn(r.buyer_ceo), nn(r.buyer_email), num(r.supply), num(r.vat), num(r.total), nn(r.kind), nn(r.note),
-          already?.contract_id ?? null
+          already?.contract_id ?? (r.status === 'modified' ? r.contract_id ?? null : null)
         );
         archived++;
       }
@@ -628,8 +664,10 @@ app.post('/api/bank/parse', bankUpload.array('files', 200), (req, res) => {
   const payQ = db.prepare('SELECT amount_due, amount_paid FROM payments WHERE contract_id=? AND month=?');
   const out = txs.map((t) => {
     const d = norm(t.description);
+    // 은행은 입금자명을 7~10자로 자르는 경우가 많다 ("바른정형외과의원" → "바른정형외과의")
+    const tokens = String(t.description || '').split(/\s*\/\s*|,|\s{2,}/).map(norm).filter((x) => x.length >= 4);
     const month = t.tx_date.slice(0, 7);
-    let hits = cands.filter((c) => c.keys.some((k) => d.includes(k)));
+    let hits = cands.filter((c) => c.keys.some((k) => d.includes(k) || tokens.some((tok) => k.startsWith(tok))));
     // 같은 사람이 계약을 여러 번 했으면: 입금한 달에 계약 중이던 것 → 금액이 맞는 것 순으로 좁힘
     const narrow = (f) => { const x = hits.filter(f); if (x.length) hits = x; };
     if (hits.length > 1) narrow((c) => c.start_date.slice(0, 7) <= month && c.eff_end.slice(0, 7) >= month);
@@ -689,10 +727,33 @@ function applyPayment(contractId, month, delta, date) {
   }
 }
 
+// 월세 직접 입력 (은행 파일 없이). 입금 기록에 "직접 입력"으로 남겨서 나중에 취소할 수 있게 한다
+app.post('/api/payments/manual', (req, res) => {
+  const { contract_id, month, amount, paid_date, memo } = req.body;
+  const c = get('SELECT * FROM contracts WHERE id=?', contract_id);
+  if (!c) return res.status(400).json({ error: '임차인을 선택하세요' });
+  if (!/^\d{4}-\d{2}$/.test(String(month || ''))) return res.status(400).json({ error: '몇 월분인지 선택하세요' });
+  if (!(num(amount) > 0)) return res.status(400).json({ error: '금액을 입력하세요' });
+  if (!isDate(paid_date)) return res.status(400).json({ error: '입금일을 선택하세요' });
+  db.exec('BEGIN');
+  try {
+    run(
+      `INSERT INTO bank_transactions (tx_date, amount, description, balance, bank, hash, contract_id, month) VALUES (?,?,?,?,?,?,?,?)`,
+      paid_date, num(amount), nn(memo) || '직접 입력', null, '직접 입력', 'manual-' + crypto.randomUUID(), c.id, month
+    );
+    applyPayment(c.id, month, num(amount), paid_date);
+    db.exec('COMMIT');
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
+  res.json(get('SELECT * FROM payments WHERE contract_id=? AND month=?', c.id, month));
+});
+
 app.get('/api/bank/transactions', (req, res) => {
   const month = req.query.month || thisMonth();
   res.json(
-    all(`SELECT bt.*, u.name unit_name, b.name building_name, t.name tenant_name
+    all(`SELECT bt.*, u.name unit_name, b.name building_name, t.name tenant_name, t.biz_name
       FROM bank_transactions bt LEFT JOIN contracts c ON c.id=bt.contract_id LEFT JOIN units u ON u.id=c.unit_id
       LEFT JOIN buildings b ON b.id=u.building_id LEFT JOIN tenants t ON t.id=c.tenant_id
       WHERE bt.month=? ORDER BY bt.tx_date`, month)
@@ -767,10 +828,12 @@ function computeTodos() {
 app.get('/api/dashboard', (req, res) => {
   const x = computeTodos();
   const units = get('SELECT COUNT(*) n FROM units').n;
-  const occupied = get(`SELECT COUNT(DISTINCT unit_id) n FROM contracts WHERE status='active' AND start_date <= app_today()`).n;
-  const deposits = get(`SELECT COALESCE(SUM(deposit),0) s FROM contracts WHERE status='active'`).s;
+  const occupied = get(`SELECT COUNT(DISTINCT c.unit_id) n FROM contracts c WHERE ${OCCUPYING('c')}`).n;
+  // 맡고 있는 보증금 = 지금 들어와 있는 계약 + 퇴실했지만 아직 안 돌려준 것
+  const deposits = get(`SELECT COALESCE(SUM(c.deposit),0) s FROM contracts c WHERE ${OCCUPYING('c')}
+    OR c.id IN (SELECT contract_id FROM moveouts WHERE refunded_date IS NULL AND moveout_date < app_today())`).s;
   const vacant = all(`SELECT u.id, u.name unit_name, b.name building_name FROM units u JOIN buildings b ON b.id=u.building_id
-    WHERE u.id NOT IN (SELECT unit_id FROM contracts WHERE status='active' AND start_date <= app_today()) ORDER BY b.name, u.name`);
+    WHERE u.id NOT IN (SELECT c.unit_id FROM contracts c WHERE ${OCCUPYING('c')}) ORDER BY b.name, u.name`);
   res.json({
     ...x, rows: undefined,
     units, occupied, deposits, vacant,

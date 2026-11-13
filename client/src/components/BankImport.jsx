@@ -106,10 +106,13 @@ export default function BankImport({ onClose, onDone }) {
                         <option value="">— 월세 아님 / 선택 —</option>
                         {data.contracts.map((c) => (
                           <option key={c.contract_id} value={c.contract_id}>
-                            {c.building_name} {c.unit_name} · {c.biz_name || c.tenant_name} ({won(c.rent + c.mgmt_fee)})
+                            {r.candidates?.includes(c.contract_id) ? '★ ' : ''}{c.building_name} {c.unit_name} · {c.biz_name || c.tenant_name} ({won(c.rent + c.mgmt_fee)}){c.status !== 'active' ? ' · 종료' : ''}
                           </option>
                         ))}
                       </select>
+                      {!r.contract_id && r.candidates?.length > 1 && !r.duplicate && (
+                        <div className="hint-warn">이름이 비슷한 계약이 {r.candidates.length}곳 있어요. ★ 표시 중에서 골라주세요</div>
+                      )}
                       {r.contract_id && cmap[r.contract_id] && r.amount !== cmap[r.contract_id].rent + cmap[r.contract_id].mgmt_fee && (
                         <div className="hint-warn">청구액 {won(cmap[r.contract_id].rent + cmap[r.contract_id].mgmt_fee)}과 다름</div>
                       )}

@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from './api.js';
-import { DateInput } from './components/Pickers.jsx';
+import { DateInput, Popover as PopoverBox } from './components/Pickers.jsx';
 
 export function useFetch(url, deps = []) {
   const [data, setData] = useState(null);
@@ -47,6 +47,34 @@ export function Modal({ title, sub, onClose, children, wide, xl }) {
         </header>
         <div className="sheet-body">{children}</div>
       </aside>
+    </div>
+  );
+}
+
+/* ---------- 확인 팝업 (가운데 작은 창) ---------- */
+export function Confirm({ title, children, confirmLabel = '확인', cancelLabel = '취소', tone, onConfirm, onCancel }) {
+  const okRef = useRef();
+  useEffect(() => {
+    okRef.current?.focus();
+    const h = (e) => e.key === 'Escape' && (e.stopPropagation(), onCancel());
+    window.addEventListener('keydown', h, true);
+    return () => window.removeEventListener('keydown', h, true);
+  }, [onCancel]);
+  return (
+    <div className="confirm-bg" onMouseDown={(e) => e.target === e.currentTarget && onCancel()}>
+      <div className="confirm" role="alertdialog" aria-label={title}>
+        <div className={'confirm-icon' + (tone ? ' ' + tone : '')}>
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M6 21V3h9v18M3 21h18M12 12h.01M15 7h5M18 5l2 2-2 2" />
+          </svg>
+        </div>
+        <h3>{title}</h3>
+        {children && <div className="confirm-body">{children}</div>}
+        <div className="confirm-actions">
+          <button className="btn ghost" onClick={onCancel}>{cancelLabel}</button>
+          <button ref={okRef} className="btn primary" onClick={onConfirm}>{confirmLabel}</button>
+        </div>
+      </div>
     </div>
   );
 }
@@ -205,6 +233,35 @@ export function Empty({ children }) {
 
 export function Badge({ tone = 'gray', children }) {
   return <span className={`badge ${tone}`}>{children}</span>;
+}
+
+/** ⋯ 버튼을 누르면 나오는 작은 메뉴. items: [[글자, 할 일, {danger}]] */
+export function RowMenu({ items }) {
+  const ref = useRef();
+  const [open, setOpen] = useState(false);
+  const list = items.filter(Boolean);
+  if (!list.length) return null;
+  return (
+    <>
+      <button
+        type="button" ref={ref} className={'more-btn' + (open ? ' open' : '')} aria-label="더 보기"
+        onClick={(e) => { e.stopPropagation(); setOpen(!open); }}
+      >
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><circle cx="5.5" cy="12" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="18.5" cy="12" r="1.6" /></svg>
+      </button>
+      {open && (
+        <PopoverBox anchor={ref} onClose={() => setOpen(false)} width={168} align="right">
+          <div className="menu" onClick={(e) => e.stopPropagation()}>
+            {list.map(([label, fn, opt = {}]) => (
+              <button key={label} type="button" className={opt.danger ? 'danger' : ''} onClick={() => { setOpen(false); fn(); }}>
+                {label}
+              </button>
+            ))}
+          </div>
+        </PopoverBox>
+      )}
+    </>
+  );
 }
 
 export function dday(days) {

@@ -6,6 +6,7 @@ const STATUS = {
   new: ['green', '새로 기록'],
   update: ['green', '발행 체크됨 → 승인번호 채움'],
   duplicate: ['gray', '이미 가져옴'],
+  modified: ['amber', '수정 계산서 · 원본만 보관'],
   conflict: ['amber', '확인 필요'],
   ambiguous: ['amber', '계약 선택 필요'],
   unmatched: ['red', '임차인 못 찾음'],
@@ -30,7 +31,7 @@ export default function HometaxImport({ onClose, onDone }) {
     try {
       const d = await api.post('/tax-invoices/parse', fd);
       setData(d);
-      setRows(d.rows.map((r) => ({ ...r, use: ['new', 'update'].includes(r.status) && !r.warnings.some((w) => w.startsWith('수정')) })));
+      setRows(d.rows.map((r) => ({ ...r, use: ['new', 'update'].includes(r.status) })));
     } finally {
       setBusy(false);
     }
@@ -107,7 +108,7 @@ export default function HometaxImport({ onClose, onDone }) {
                   return (
                     <tr key={r.approval_no} className={dup ? 'dim' : ''}>
                       <td className="c">
-                        <input type="checkbox" checked={!!r.use && !dup} disabled={dup || !r.contract_id} onChange={(e) => upd(i, { use: e.target.checked })} />
+                        <input type="checkbox" checked={!!r.use && !dup} disabled={dup || !r.contract_id || r.status === 'modified'} onChange={(e) => upd(i, { use: e.target.checked })} />
                       </td>
                       <td className="nowrap">{dot(r.issue_date)}<span className="sub">{r.approval_no.slice(-8)}</span></td>
                       <td>

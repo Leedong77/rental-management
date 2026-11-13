@@ -31,7 +31,6 @@ export default function MoveoutForm({ contract, existing, onSaved, onCancel }) {
 
   async function save(e) {
     e.preventDefault();
-    if (!existing && !confirm('퇴실 처리하면 계약이 "종료"로 바뀌고 호실이 공실이 됩니다. 진행할까요?')) return;
     await api.put(`/moveouts/${contract.id}`, { ...v, refund_amount: refund });
     onSaved?.();
   }
@@ -82,9 +81,14 @@ export default function MoveoutForm({ contract, existing, onSaved, onCancel }) {
           <DateInput value={v.refunded_date} placeholder="아직 안 돌려줌" onChange={(x) => set('refunded_date', x)} />
           <small className="field-hint">돌려준 뒤에 입력하세요</small>
         </label>
+        <div className="form-section full">퇴실 특이사항<span>상세보기에서 맨 위에 보여요</span></div>
         <label className="field full">
-          <span className="field-label">메모</span>
-          <textarea rows={2} value={v.memo} onChange={(e) => set('memo', e.target.value)} />
+          <textarea
+            rows={4}
+            value={v.memo}
+            placeholder="예) 벽지 일부 찢어짐, 에어컨 리모컨 없음, 주차 카드 미반납, 우편물 전달 주소 등"
+            onChange={(e) => set('memo', e.target.value)}
+          />
         </label>
       </div>
       <FormActions onCancel={onCancel} submitLabel={existing ? '저장' : '퇴실 처리'} />

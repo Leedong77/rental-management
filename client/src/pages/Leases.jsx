@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { useFetch, PageHead, Section, Tabs, Empty, Badge, Won, dday } from '../ui.jsx';
-import { api } from '../api.js';
+import { useFetch, PageHead, Section, Tabs, Empty, Badge, Won, dday, RowMenu } from '../ui.jsx';
+import { api, todayStr } from '../api.js';
 import { NewLeaseModal, TenantModal, tenantLabel } from '../lease.jsx';
+
+const dot = (s) => (s || '').replaceAll('-', '.');
 
 export default function Leases() {
   const [data, reload] = useFetch('/leases');
@@ -14,8 +16,20 @@ export default function Leases() {
   if (!data) return null;
   const match = (r) =>
     !q || [r.tenant_name, r.biz_name, r.tenant_phone, r.biz_no, r.unit_name, r.building_name].some((x) => (x || '').includes(q));
-  const active = data.contracts.filter((c) => c.status === 'active');
-  const ended = data.contracts.filter((c) => c.status !== 'active');
+  const t = todayStr();
+  const isCurrent = (c) => c.status === 'active' || (c.moveout_date && c.moveout_date >= t);
+  const active = data.contracts.filter(isCurrent);
+  const ended = data.contracts.filter((c) => !isCurrent(c));
+  const state = (c) => {
+    if (c.moveout_date && c.moveout_date >= t) return <Badge tone="amber">{dot(c.moveout_date)} 퇴실 예정</Badge>;
+    if (c.status !== 'active') return <Badge>종료</Badge>;
+    if (c.start_date > t) {
+      // 같은 임차인이 같은 호실에서 이어서 하는 계약이면 "연장"
+      const renewal = data.contracts.some((o) => o.id !== c.id && o.tenant_id === c.tenant_id && o.unit_id === c.unit_id && o.end_date < c.start_date);
+      return <Badge tone={renewal ? 'green' : 'gray'}>{renewal ? '연장 · ' : ''}{dot(c.start_date)}{renewal ? '부터' : ' 시작'}</Badge>;
+    }
+    return dday(c.days_left);
+  };
   const rows = (tab === 'active' ? active : tab === 'ended' ? ended : data.loose).filter(match);
 
   async function removeTenant(t) {
@@ -53,9 +67,9 @@ export default function Leases() {
                   <td><span className="strong">{tenantLabel(t)}</span>{t.biz_name && <span className="sub">{t.tenant_name}</span>}</td>
                   <td>{t.tenant_phone}</td>
                   <td>{t.biz_no}</td>
-                  <td className="row-actions">
-                    <button className="btn sm" onClick={() => setModal({ kind: 'new', tenantId: t.tenant_id })}>계약 추가</button>{' '}
-                    <button className="btn sm ghost danger" onClick={() => removeTenant(t)}>삭제</button>
+                  <td className="act">
+                    <button className="btn sm" onClick={() => setModal({ kind: 'new', tenantId: t.tenant_id })}>계약 추가</button>
+                    <RowMenu items={[['임차인 삭제', () => removeTenant(t), { danger: true }]]} />
                   </td>
                 </tr>
               ))}
@@ -82,7 +96,7 @@ export default function Leases() {
                   <td className="r"><Won v={c.rent} /></td>
                   <td className="r"><Won v={c.mgmt_fee} /></td>
                   <td className="nowrap">{c.pay_day}일</td>
-                  <td>{c.status === 'active' ? dday(c.days_left) : <Badge>종료</Badge>}</td>
+                  <td>{state(c)}</td>
                 </tr>
               ))}
             </tbody>

@@ -235,6 +235,75 @@ d = await get('/dashboard');
 check('종료일 지난 계약도 퇴실 전까지 수납 대상 (묵시적 갱신)', (await get('/payments?month=2027-06')).list.some((r) => r.contract_id === L2.id));
 check('종료일 지난 계약은 할 일에 "지남"으로', hasTodo(d, /계약 만료 지남/), titles(d).join(' / '));
 
+// ================================================================ 가상 자료 점검에서 찾은 경우들 (2027년 7월 1일 기준)
+await startAt('2027-07-01');
+const bC = await post('/buildings', { name: '검사빌딩', owner_biz_no: '300-00-00003' });
+const uc1 = (await post('/units', { building_id: bC.id, name: 'A' })).id;
+const uc2 = (await post('/units', { building_id: bC.id, name: 'B' })).id;
+const R = await post('/leases', { tenant: { name: '연장씨', biz_name: '연장상회', biz_no: '600-00-00006', ceo_name: '연장씨' },
+  contract: { unit_id: uc1, start_date: '2026-08-01', end_date: '2027-07-31', rent: 1100000, mgmt_fee: 100000, pay_day: 5, vat_included: 1, tax_invoice: 1 } });
+const M = await post('/leases', { tenant: { name: '오오오', biz_name: '튼튼내과의원', biz_no: '700-00-00007' },
+  contract: { unit_id: uc2, start_date: '2026-01-01', end_date: '2027-12-31', rent: 3300000, pay_day: 10, vat_included: 1, tax_invoice: 1 } });
+
+// --- 계약 연장: 연장 전 달은 옛 금액, 이후는 새 금액 (전에는 지난 달까지 바뀌었음)
+const RN = await post(`/contracts/${R.id}/renew`, { end_date: '2028-07-31', deposit: 0, rent: 1210000, mgmt_fee: 100000 });
+check('연장하면 새 계약이 다음 날부터 생김', RN.start_date === '2027-08-01' && RN.status === 'active', JSON.stringify(RN));
+const dueOf = async (m, cid) => (await get(`/payments?month=${m}`)).list.find((r) => r.contract_id === cid)?.amount_due;
+check('연장 전 7월 청구 = 옛 금액', (await dueOf('2027-07', R.id)) === 1200000, await dueOf('2027-07', R.id));
+check('연장 후 8월 청구 = 새 금액', (await dueOf('2027-08', RN.id)) === 1310000, await dueOf('2027-08', RN.id));
+check('7월엔 새 계약 청구 없음', (await dueOf('2027-07', RN.id)) === undefined);
+const taxOf = async (m, cid) => { const r = (await get(`/tax-invoices?month=${m}`)).list.find((x) => x.contract_id === cid); return r && r.supply_amount + r.vat_amount; };
+check('연장 전 7월 세금계산서 = 옛 월세', (await taxOf('2027-07', R.id)) === 1100000);
+check('연장 후 8월 세금계산서 = 새 월세', (await taxOf('2027-08', RN.id)) === 1210000);
+check('끝난 계약은 연장 거절', (await post(`/contracts/${R.id}/renew`, { end_date: '2029-01-01' })).status === 400);
+d = await get('/dashboard');
+check('연장 시작 전에도 그 호실은 입주 중으로 계산', !d.vacant.some((u) => u.id === uc1), JSON.stringify(d.vacant));
+
+// --- 미리 퇴실 처리해도 퇴실일까지는 입주 중
+await put(`/moveouts/${M.id}`, { moveout_date: '2027-07-31', checklist: {}, deduction: 0, refund_amount: 0 });
+d = await get('/dashboard');
+check('퇴실일 전이면 아직 입주 중 (공실 아님)', !d.vacant.some((u) => u.id === uc2), JSON.stringify(d.vacant));
+const units = (await get('/units')).list;
+check('호실 목록에 퇴실 예정일 표시', units.find((u) => u.id === uc2)?.moveout_date === '2027-07-31');
+check('보증금 반환 할 일은 퇴실일이 지나야', !hasTodo(d, /보증금 반환.*튼튼/));
+
+// --- 은행: 잘린 입금자명, 대표자 이름, 입금/출금 한 칸 양식
+const one = '﻿거래일시,구분,거래금액,잔액,보낸분/받는분\n' +
+  '2027-07-05 10:00,입금,1200000,1,연장씨\n' +
+  '2027-07-10 10:00,입금,3300000,2,튼튼내과의\n' +
+  '2027-07-11 10:00,출금,50000,3,관리업체\n';
+bank = await upload('/bank/parse', [['one.csv', one]]);
+check('한 칸 양식: 출금 빼고 입금 2건', bank.rows.length === 2, bank.rows.length);
+check('대표자 이름 입금 → 연결', bank.rows.find((r) => r.amount === 1200000)?.contract_id === R.id);
+check('잘린 입금자명 "튼튼내과의" → 튼튼내과의원', bank.rows.find((r) => r.amount === 3300000)?.contract_id === M.id, JSON.stringify(bank.rows.map((r) => r.description)));
+
+// --- 홈택스 수정세금계산서: 원본만 보관, 발행 기록은 그대로, 표시만
+const mod = '﻿작성일자,승인번호,공급자사업자등록번호,공급받는자사업자등록번호,상호,합계금액,공급가액,세액,전자세금계산서분류\n' +
+  '2027-06-30,20270630-00000002-00000001,300-00-00003,600-00-00006,연장상회,1100000,1000000,100000,세금계산서\n' +
+  '2027-06-30,20270630-00000002-00000002,300-00-00003,600-00-00006,연장상회,-1100000,-1000000,-100000,수정세금계산서\n';
+hp = await upload('/tax-invoices/parse', [['m.csv', mod]]);
+const modRow = hp.rows.find((r) => r.supply < 0);
+check('수정세금계산서는 "modified" 상태', modRow?.status === 'modified', modRow?.status);
+await post('/tax-invoices/import', { rows: hp.rows.map((r) => ({ ...r, use: ['new', 'update'].includes(r.status) })) });
+const jun = (await get('/tax-invoices?month=2027-06')).list.find((r) => r.contract_id === R.id);
+check('원래 발행 기록은 남고 "수정 있음" 표시', jun?.issued && jun?.corrections === 1, JSON.stringify(jun));
+
+// --- 월세 직접 입력 (은행 파일 없이)
+const paidOf = async (m, cid) => (await get(`/payments?month=${m}`)).list.find((r) => r.contract_id === cid)?.amount_paid ?? 0;
+const beforeManual = await paidOf('2027-06', RN.id === undefined ? R.id : R.id);
+check('직접 입력: 임차인 없으면 거절', (await post('/payments/manual', { month: '2027-06', amount: 1000, paid_date: '2027-06-05' })).status === 400);
+check('직접 입력: 금액 0 거절', (await post('/payments/manual', { contract_id: R.id, month: '2027-06', amount: 0, paid_date: '2027-06-05' })).status === 400);
+check('직접 입력: 날짜 없으면 거절', (await post('/payments/manual', { contract_id: R.id, month: '2027-06', amount: 1000 })).status === 400);
+await post('/payments/manual', { contract_id: R.id, month: '2027-06', amount: 700000, paid_date: '2027-06-05', memo: '현금' });
+await post('/payments/manual', { contract_id: R.id, month: '2027-06', amount: 500000, paid_date: '2027-06-07' });
+check('직접 입력 두 번 → 합쳐서 반영', (await paidOf('2027-06', R.id)) === beforeManual + 1200000, await paidOf('2027-06', R.id));
+const logs = (await get('/bank/transactions?month=2027-06')).list.filter((t) => t.contract_id === R.id && t.bank === '직접 입력');
+check('직접 입력이 입금 기록에 남음', logs.length === 2 && logs.some((t) => t.description === '현금'), JSON.stringify(logs));
+await del(`/bank/transactions/${logs[0].id}`);
+check('직접 입력 취소하면 그만큼 빠짐', (await paidOf('2027-06', R.id)) === beforeManual + 1200000 - logs[0].amount);
+await post('/payments/manual', { contract_id: R.id, month: '2027-05', amount: 1200000, paid_date: '2027-06-10' });
+check('늦게 낸 지난달 월세는 지난달에 반영', (await paidOf('2027-05', R.id)) === 1200000);
+
 server.kill();
 console.log(`\n통과 ${pass} / 실패 ${fail}`);
 failures.forEach((f) => console.log(f));

@@ -25,7 +25,7 @@ const CalIcon = () => (
 );
 
 /** 버튼 아래(공간 없으면 위)에 화면 기준으로 띄우는 상자. 패널 안에서도 잘리지 않음 */
-function Popover({ anchor, onClose, children, width }) {
+export function Popover({ anchor, onClose, children, width, align = 'left' }) {
   const ref = useRef();
   const [pos, setPos] = useState(null);
   useLayoutEffect(() => {
@@ -34,14 +34,15 @@ function Popover({ anchor, onClose, children, width }) {
       const h = ref.current?.offsetHeight || 360;
       const below = window.innerHeight - r.bottom;
       const top = below < h + 12 && r.top > h + 12 ? r.top - h - 6 : r.bottom + 6;
-      const left = Math.min(Math.max(8, r.left), window.innerWidth - width - 8);
+      const want = align === 'right' ? r.right - width : r.left;
+      const left = Math.min(Math.max(8, want), window.innerWidth - width - 8);
       setPos({ top, left });
     };
     place();
     window.addEventListener('resize', place);
     window.addEventListener('scroll', place, true);
     return () => { window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true); };
-  }, [anchor, width]);
+  }, [anchor, width, align]);
   useEffect(() => {
     const down = (e) => !ref.current?.contains(e.target) && !anchor.current?.contains(e.target) && onClose();
     const key = (e) => e.key === 'Escape' && (e.stopPropagation(), onClose());
@@ -161,7 +162,7 @@ export function DateInput({ value, onChange, required, placeholder = '날짜 선
     <>
       <button
         type="button" ref={ref}
-        className={'pick-input' + (open ? ' open' : '') + (compact ? ' compact' : '') + (!value ? ' empty' : '')}
+        className={'pick-input' + (open ? ' open' : '') + (compact ? ' compact' : '') + (!value ? ' is-empty' : '')}
         onClick={() => setOpen(!open)}
       >
         <span>{value ? fmtDate(value) : placeholder}</span>

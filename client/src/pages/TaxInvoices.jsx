@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { useFetch, PageHead, Section, Stats, Stat, Empty, Modal, MoneyInput, MonthPicker, DateInput, FormActions, Won } from '../ui.jsx';
+import { useFetch, PageHead, Section, Stats, Stat, Empty, Modal, MoneyInput, MonthPicker, DateInput, FormActions, Won, RowMenu } from '../ui.jsx';
 import { api, monthStr, todayStr } from '../api.js';
 import { tenantLabel } from '../lease.jsx';
 import HometaxImport from '../components/HometaxImport.jsx';
@@ -254,7 +254,7 @@ export default function TaxInvoices() {
                     <td className="r"><Won v={r.supply_amount} /></td>
                     <td className="r"><Won v={r.vat_amount} /></td>
                     <td className="r strong"><Won v={r.supply_amount + r.vat_amount} /></td>
-                    <td className="row-actions"><button className="link-btn" onClick={(e) => { e.stopPropagation(); setEdit(r); }}>직접 입력</button></td>
+                    <td className="act" onClick={(e) => e.stopPropagation()}><RowMenu items={[['발행 내용 직접 입력', () => setEdit(r)]]} /></td>
                   </tr>
                 ))}
               </tbody>
@@ -277,7 +277,9 @@ export default function TaxInvoices() {
                   <tr key={r.contract_id}>
                     <td>
                       <Link className="strong" to={`/contracts/${r.contract_id}`}>{tenantLabel(r)}</Link>
-                      <span className="sub">{r.building_name} {r.unit_name}</span>
+                      {r.corrections > 0
+                        ? <span className="sub warn-text">수정 계산서 있음 · 다시 발행했는지 확인</span>
+                        : <span className="sub">{r.building_name} {r.unit_name}</span>}
                     </td>
                     <td className="nowrap">{dot(r.issue_date)}</td>
                     <td className="r"><Won v={r.supply_amount} /></td>
@@ -285,12 +287,14 @@ export default function TaxInvoices() {
                     <td className="muted">{r.approval_no || '–'}</td>
                     <td>
                       {r.document_id
-                        ? <a className="strong" href={`/api/documents/${r.document_id}/download`}>내려받기</a>
-                        : <button className="link-btn" onClick={() => setEdit(r)}>PDF 첨부</button>}
+                        ? <a className="btn sm" href={`/api/documents/${r.document_id}/download`}>PDF 받기</a>
+                        : <button className="btn sm ghost" onClick={() => setEdit(r)}>PDF 첨부</button>}
                     </td>
-                    <td className="row-actions">
-                      <button className="link-btn" onClick={() => setEdit(r)}>수정</button>
-                      <button className="link-btn danger" style={{ marginLeft: 12 }} onClick={() => cancel(r)}>취소</button>
+                    <td className="act">
+                      <RowMenu items={[
+                        ['수정', () => setEdit(r)],
+                        ['발행 기록 취소', () => cancel(r), { danger: true }],
+                      ]} />
                     </td>
                   </tr>
                 ))}
