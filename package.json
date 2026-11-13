@@ -3,7 +3,10 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "개인용 임대관리 웹앱",
+  "description": "임대장부 - 개인용 임대관리 웹앱",
+  "engines": {
+    "node": ">=22.13"
+  },
   "scripts": {
     "dev": "concurrently -n server,client -c blue,green \"node --watch --no-warnings=ExperimentalWarning server/index.js\" \"vite\"",
     "build": "vite build",
