@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { useNavigate, useParams, Link } from 'react-router-dom';
 import { useFetch, PageHead, Modal, Form, Empty, Badge, dday } from '../ui.jsx';
 import { api, won, man } from '../api.js';
-import { ContractModal } from './Contracts.jsx';
+import { ContractModal, splitVat } from './Contracts.jsx';
 import MoveoutForm from '../components/MoveoutForm.jsx';
 import { Uploader, DocList } from '../components/Docs.jsx';
 
@@ -58,7 +58,15 @@ export default function ContractDetail() {
             <dt>임차인</dt><dd>{c.tenant_name} <span className="muted">{c.tenant_phone}</span></dd>
             <dt>계약기간</dt><dd>{c.start_date} ~ {c.end_date}</dd>
             <dt>보증금</dt><dd>{won(c.deposit)}</dd>
-            <dt>월세</dt><dd>{won(c.rent)}</dd>
+            <dt>월세</dt>
+            <dd>
+              {won(c.rent)}{' '}
+              <span className="muted small">
+                (부가세 {c.vat_included ? '포함' : '별도'} · 공급가액 {won(splitVat(c.rent, c.vat_included).supply)} + 세액 {won(splitVat(c.rent, c.vat_included).vat)})
+              </span>
+            </dd>
+            <dt>세금계산서</dt><dd>{c.tax_invoice ? '매월 발행' : '발행 안 함'}</dd>
+            <dt>입금자명</dt><dd>{c.payer_name || <span className="muted">임차인 이름·상호로 찾음</span>}</dd>
             <dt>관리비</dt><dd>{won(c.mgmt_fee)}</dd>
             <dt>납부일</dt><dd>매월 {c.pay_day}일</dd>
             {c.memo && <><dt>특약·메모</dt><dd className="pre">{c.memo}</dd></>}
@@ -87,6 +95,27 @@ export default function ContractDetail() {
           )}
         </section>
       </div>
+
+      {c.tax_invoices.length > 0 && (
+        <section className="card">
+          <div className="card-head"><h2>세금계산서 발행 기록</h2><Link to="/tax-invoices">세금계산서 →</Link></div>
+          <table>
+            <thead><tr><th>귀속 월</th><th>작성일자</th><th className="r">공급가액</th><th className="r">세액</th><th>승인번호</th><th>PDF</th></tr></thead>
+            <tbody>
+              {c.tax_invoices.map((i) => (
+                <tr key={i.id}>
+                  <td>{i.month}</td>
+                  <td>{i.issue_date}</td>
+                  <td className="r">{won(i.supply_amount)}</td>
+                  <td className="r">{won(i.vat_amount)}</td>
+                  <td className="small">{i.approval_no}</td>
+                  <td>{i.document_id ? <a href={`/api/documents/${i.document_id}/download?inline=1`} target="_blank" rel="noreferrer">보기</a> : '-'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
 
       {c.moveout && (
         <section className="card">

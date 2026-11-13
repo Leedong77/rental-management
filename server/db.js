@@ -91,4 +91,70 @@ CREATE TABLE IF NOT EXISTS documents (
   size INTEGER,
   uploaded_at TEXT DEFAULT (datetime('now','localtime'))
 );
+
+CREATE TABLE IF NOT EXISTS tax_invoices (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  contract_id INTEGER NOT NULL REFERENCES contracts(id) ON DELETE CASCADE,
+  month TEXT NOT NULL,             -- YYYY-MM (귀속 월)
+  issue_date TEXT,                 -- 작성일자
+  supply_amount INTEGER NOT NULL,  -- 공급가액
+  vat_amount INTEGER NOT NULL,     -- 세액
+  approval_no TEXT,                -- 홈택스 승인번호
+  document_id INTEGER REFERENCES documents(id) ON DELETE SET NULL,
+  memo TEXT,
+  created_at TEXT DEFAULT (datetime('now','localtime')),
+  UNIQUE(contract_id, month)
+);
+
+CREATE TABLE IF NOT EXISTS bank_transactions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tx_date TEXT NOT NULL,
+  amount INTEGER NOT NULL,
+  description TEXT,
+  balance INTEGER,
+  bank TEXT,
+  hash TEXT NOT NULL UNIQUE,       -- 중복 가져오기 방지
+  contract_id INTEGER REFERENCES contracts(id) ON DELETE SET NULL,
+  month TEXT,
+  imported_at TEXT DEFAULT (datetime('now','localtime'))
+);
 `);
+
+// ---- 기존 DB에 새 컬럼 추가 (이미 있으면 건너뜀) ----
+function addColumns(table, defs) {
+  const have = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name));
+  for (const [name, def] of Object.entries(defs)) {
+    if (!have.has(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${def}`);
+  }
+}
+
+// 임차인 사업자 정보 (공급받는자)
+addColumns('tenants', {
+  tenant_type: "TEXT DEFAULT 'business'", // business | personal
+  biz_name: 'TEXT',      // 상호
+  biz_no: 'TEXT',        // 사업자등록번호
+  ceo_name: 'TEXT',      // 대표자
+  email: 'TEXT',         // 세금계산서 받을 이메일
+  biz_address: 'TEXT',
+  biz_type: 'TEXT',      // 업태
+  biz_item: 'TEXT',      // 종목
+});
+
+// 건물별 공급자(임대인) 정보 + 입금 계좌
+addColumns('buildings', {
+  owner_biz_name: 'TEXT',
+  owner_biz_no: 'TEXT',
+  owner_ceo: 'TEXT',
+  owner_address: 'TEXT',
+  owner_biz_type: 'TEXT',
+  owner_biz_item: 'TEXT',
+  owner_email: 'TEXT',
+  bank_name: 'TEXT',
+  bank_account: 'TEXT',
+});
+
+addColumns('contracts', {
+  vat_included: 'INTEGER DEFAULT 1', // 월세에 부가세 포함 여부
+  tax_invoice: 'INTEGER DEFAULT 1',  // 세금계산서 발행 대상 여부
+  payer_name: 'TEXT',                // 통장에 찍히는 입금자명
+});

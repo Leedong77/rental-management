@@ -29,6 +29,11 @@ export default function Dashboard() {
           <div className="stat-value danger">{won(d.due - d.paid)}</div>
           <div className="stat-sub">{d.unpaid.length}건</div>
         </div>
+        <Link to="/tax-invoices" className="stat stat-link">
+          <div className="stat-label">{Number(m)}월 세금계산서 미발행</div>
+          <div className={'stat-value' + (d.taxPending ? ' danger' : '')}>{d.taxPending}건</div>
+          <div className="stat-sub">{d.taxPending ? '발행하러 가기 →' : '모두 발행 완료'}</div>
+        </Link>
         <div className="stat">
           <div className="stat-label">보유 보증금 합계</div>
           <div className="stat-value">{man(d.deposits)}</div>

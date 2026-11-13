@@ -1,0 +1,90 @@
+// 은행 거래내역 엑셀(.xls/.xlsx/.csv) → 입금 거래 목록
+// 은행마다 양식이 달라서, 칸 제목(거래일시/입금액/잔액 등)을 찾아 자동으로 인식한다.
+import XLSX from 'xlsx';
+import crypto from 'node:crypto';
+
+const DATE_H = /(거래일시|거래일자|거래일|일자|일시|날짜)/;
+const DEPOSIT_H = /(입금액|입금금액|맡기신금액|입금\(원\)|^입금$|받은금액)/;
+const WITHDRAW_H = /(출금|찾으신|지급)/;
+const BALANCE_H = /잔액/;
+const SKIP_H = /(거래점|취급점|처리점|시간|구분|번호|no\.?$|순번|메모$|^$)/i;
+
+const clean = (v) => String(v ?? '').replace(/\s+/g, '');
+
+function toNumber(v) {
+  if (typeof v === 'number') return v;
+  const s = String(v ?? '').replace(/[,원\s]/g, '');
+  const n = Number(s);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function toDate(v) {
+  if (v instanceof Date && !isNaN(v)) {
+    return `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, '0')}-${String(v.getDate()).padStart(2, '0')}`;
+  }
+  if (typeof v === 'number' && v > 30000 && v < 80000) {
+    const d = XLSX.SSF.parse_date_code(v);
+    return `${d.y}-${String(d.m).padStart(2, '0')}-${String(d.d).padStart(2, '0')}`;
+  }
+  const s = String(v ?? '').trim();
+  let m = s.match(/(\d{4})[.\-/년\s]+(\d{1,2})[.\-/월\s]+(\d{1,2})/);
+  if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+  m = s.match(/^(\d{4})(\d{2})(\d{2})/);
+  if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+  return null;
+}
+
+function readWorkbook(buffer) {
+  const isZip = buffer[0] === 0x50 && buffer[1] === 0x4b; // .xlsx
+  const isOle = buffer[0] === 0xd0 && buffer[1] === 0xcf; // 구형 .xls
+  if (isZip || isOle) return XLSX.read(buffer, { type: 'buffer', cellDates: true, codepage: 949 });
+  // CSV 이거나, 은행이 주는 "HTML로 된 .xls" → 글자 인코딩(UTF-8 / EUC-KR)을 맞춰서 읽기
+  let text;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(buffer);
+  } catch {
+    text = new TextDecoder('euc-kr').decode(buffer);
+  }
+  return XLSX.read(text.replace(/^﻿/, ''), { type: 'string', cellDates: true });
+}
+
+export function parseBankFile(buffer) {
+  const wb = readWorkbook(buffer);
+  for (const name of wb.SheetNames) {
+    const rows = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: true, defval: '' });
+    const result = parseRows(rows);
+    if (result) return result;
+  }
+  throw new Error('입금내역 표를 찾지 못했습니다. "거래일시"와 "입금액" 칸이 있는 엑셀인지 확인하세요.');
+}
+
+function parseRows(rows) {
+  // 1) 제목 줄 찾기
+  let hi = -1;
+  for (let i = 0; i < Math.min(rows.length, 40); i++) {
+    const cells = rows[i].map(clean);
+    if (cells.some((c) => DATE_H.test(c)) && cells.some((c) => DEPOSIT_H.test(c))) { hi = i; break; }
+  }
+  if (hi < 0) return null;
+  const head = rows[hi].map(clean);
+  const dateCol = head.findIndex((c) => DATE_H.test(c));
+  const depCol = head.findIndex((c) => DEPOSIT_H.test(c));
+  const balCol = head.findIndex((c) => BALANCE_H.test(c));
+  // 적요·내용·입금자 등 나머지 글자 칸은 모두 합쳐서 "내용"으로 사용
+  const textCols = head
+    .map((c, i) => i)
+    .filter((i) => i !== dateCol && i !== depCol && i !== balCol && !WITHDRAW_H.test(head[i]) && !SKIP_H.test(head[i]));
+
+  const out = [];
+  for (const r of rows.slice(hi + 1)) {
+    const amount = toNumber(r[depCol]);
+    const date = toDate(r[dateCol]);
+    if (!date || amount <= 0) continue;
+    const description = textCols.map((i) => String(r[i] ?? '').trim()).filter(Boolean).join(' / ');
+    const balance = balCol >= 0 ? toNumber(r[balCol]) : null;
+    const rawDate = String(r[dateCol] instanceof Date ? r[dateCol].toISOString() : r[dateCol]);
+    const hash = crypto.createHash('sha1').update([rawDate, amount, description, balance].join('|')).digest('hex');
+    out.push({ tx_date: date, amount, description, balance, hash });
+  }
+  return out;
+}

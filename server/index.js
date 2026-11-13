@@ -5,6 +5,9 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { db, UPLOAD_DIR } from './db.js';
+import { parseBankFile } from './bank.js';
+
+const bankUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 4000;
@@ -55,7 +58,11 @@ app.get('/api/buildings', (req, res) => {
       FROM buildings b ORDER BY b.name`)
   );
 });
-app.use('/api/buildings', crud('buildings', ['name', 'address', 'memo']));
+app.use('/api/buildings', crud('buildings', [
+  'name', 'address', 'memo',
+  'owner_biz_name', 'owner_biz_no', 'owner_ceo', 'owner_address', 'owner_biz_type', 'owner_biz_item', 'owner_email',
+  'bank_name', 'bank_account',
+]));
 
 // ---------- units ----------
 app.get('/api/units', (req, res) => {
@@ -79,7 +86,10 @@ app.get('/api/tenants', (req, res) => {
       FROM tenants t ORDER BY t.name`)
   );
 });
-app.use('/api/tenants', crud('tenants', ['name', 'phone', 'birth', 'emergency_contact', 'memo']));
+app.use('/api/tenants', crud('tenants', [
+  'name', 'phone', 'birth', 'emergency_contact', 'memo',
+  'tenant_type', 'biz_name', 'biz_no', 'ceo_name', 'email', 'biz_address', 'biz_type', 'biz_item',
+]));
 
 // ---------- contracts ----------
 const CONTRACT_SELECT = `SELECT c.*, u.name unit_name, b.name building_name, b.id building_id,
@@ -99,10 +109,12 @@ app.get('/api/contracts/:id', (req, res) => {
   c.payments = all('SELECT * FROM payments WHERE contract_id=? ORDER BY month DESC', c.id);
   c.moveout = get('SELECT * FROM moveouts WHERE contract_id=?', c.id) || null;
   c.documents = all('SELECT * FROM documents WHERE contract_id=? ORDER BY uploaded_at DESC', c.id);
+  c.tax_invoices = all('SELECT * FROM tax_invoices WHERE contract_id=? ORDER BY month DESC', c.id);
   res.json(c);
 });
-const C_FIELDS = ['unit_id', 'tenant_id', 'start_date', 'end_date', 'deposit', 'rent', 'mgmt_fee', 'pay_day', 'memo'];
-const C_NUM = ['deposit', 'rent', 'mgmt_fee', 'pay_day'];
+const C_FIELDS = ['unit_id', 'tenant_id', 'start_date', 'end_date', 'deposit', 'rent', 'mgmt_fee', 'pay_day', 'memo',
+  'vat_included', 'tax_invoice', 'payer_name'];
+const C_NUM = ['deposit', 'rent', 'mgmt_fee', 'pay_day', 'vat_included', 'tax_invoice'];
 function checkUnitFree(unitId, exceptId = 0) {
   return !get(`SELECT id FROM contracts WHERE unit_id=? AND status='active' AND id<>?`, unitId, exceptId);
 }
@@ -256,6 +268,196 @@ app.delete('/api/documents/:id', (req, res) => {
   res.json({ ok: true });
 });
 
+// ---------- tax invoices (세금계산서) ----------
+export function splitVat(rent, vatIncluded) {
+  rent = Number(rent) || 0;
+  if (vatIncluded) {
+    const supply = Math.round(rent / 1.1);
+    return { supply, vat: rent - supply };
+  }
+  return { supply: rent, vat: Math.round(rent * 0.1) };
+}
+
+function taxRows(month) {
+  const first = `${month}-01`;
+  const rows = all(
+    `SELECT c.id contract_id, c.rent, c.vat_included, c.status,
+      u.name unit_name, b.id building_id, b.name building_name, b.owner_biz_no,
+      t.id tenant_id, t.name tenant_name, t.tenant_type, t.biz_name, t.biz_no, t.ceo_name, t.email,
+      i.id invoice_id, i.issue_date, i.supply_amount, i.vat_amount, i.approval_no, i.document_id, i.memo
+     FROM contracts c JOIN units u ON u.id=c.unit_id JOIN buildings b ON b.id=u.building_id
+     JOIN tenants t ON t.id=c.tenant_id
+     LEFT JOIN tax_invoices i ON i.contract_id=c.id AND i.month=?
+     WHERE i.id IS NOT NULL OR (c.tax_invoice=1 AND substr(c.start_date,1,7) <= ? AND substr(c.end_date,1,7) >= ? AND
+            (c.status='active' OR c.id IN (SELECT contract_id FROM moveouts WHERE moveout_date >= ?)))
+     ORDER BY b.name, u.name`,
+    month, month, month, first
+  );
+  return rows.map((r) => {
+    const calc = splitVat(r.rent, r.vat_included);
+    const missing = [];
+    if (!r.biz_no) missing.push('사업자번호');
+    if (!r.email) missing.push('이메일');
+    if (!r.owner_biz_no) missing.push('공급자(건물) 사업자번호');
+    return {
+      ...r,
+      supply_amount: r.supply_amount ?? calc.supply,
+      vat_amount: r.vat_amount ?? calc.vat,
+      issued: !!r.invoice_id,
+      missing,
+    };
+  });
+}
+
+app.get('/api/tax-invoices', (req, res) => res.json(taxRows(req.query.month || thisMonth())));
+
+const upsertInvoice = (b) =>
+  run(
+    `INSERT INTO tax_invoices (contract_id, month, issue_date, supply_amount, vat_amount, approval_no, memo)
+     VALUES (?,?,?,?,?,?,?)
+     ON CONFLICT(contract_id, month) DO UPDATE SET issue_date=excluded.issue_date, supply_amount=excluded.supply_amount,
+       vat_amount=excluded.vat_amount, approval_no=excluded.approval_no, memo=excluded.memo`,
+    b.contract_id, b.month, nn(b.issue_date), num(b.supply_amount), num(b.vat_amount), nn(b.approval_no), nn(b.memo)
+  );
+
+app.put('/api/tax-invoices', (req, res) => {
+  upsertInvoice(req.body);
+  res.json(get('SELECT * FROM tax_invoices WHERE contract_id=? AND month=?', req.body.contract_id, req.body.month));
+});
+app.post('/api/tax-invoices/bulk', (req, res) => {
+  const { month, issue_date, contract_ids = [] } = req.body;
+  const rows = taxRows(month).filter((r) => contract_ids.includes(r.contract_id) && !r.issued);
+  for (const r of rows) upsertInvoice({ ...r, month, issue_date });
+  res.json({ ok: true, count: rows.length });
+});
+// 발행한 세금계산서 PDF 첨부 → 서류(분류: 세금계산서)로 저장하고 연결
+app.post('/api/tax-invoices/:id/file', upload.single('file'), (req, res) => {
+  const inv = get(
+    `SELECT i.*, c.tenant_id, c.unit_id, u.building_id FROM tax_invoices i JOIN contracts c ON c.id=i.contract_id
+     JOIN units u ON u.id=c.unit_id WHERE i.id=?`, req.params.id);
+  if (!inv || !req.file) return res.status(400).json({ error: '세금계산서 또는 파일이 없습니다' });
+  const original = fixName(req.file.originalname);
+  const info = run(
+    `INSERT INTO documents (title, category, building_id, unit_id, tenant_id, contract_id, original_name, stored_name, mime, size)
+     VALUES (?,?,?,?,?,?,?,?,?,?)`,
+    `${inv.month} 세금계산서`, '세금계산서', inv.building_id, inv.unit_id, inv.tenant_id, inv.contract_id,
+    original, req.file.filename, req.file.mimetype, req.file.size
+  );
+  run('UPDATE tax_invoices SET document_id=? WHERE id=?', info.lastInsertRowid, inv.id);
+  res.json({ ok: true });
+});
+app.delete('/api/tax-invoices/:id', (req, res) => {
+  run('DELETE FROM tax_invoices WHERE id=?', req.params.id);
+  res.json({ ok: true });
+});
+
+// ---------- bank import (은행 입금내역) ----------
+const norm = (s) =>
+  String(s || '')
+    .replace(/\(주\)|㈜|주식회사|\(유\)|유한회사/g, '')
+    .replace(/[\s()\[\]·.,-]/g, '')
+    .toLowerCase();
+
+function payerCandidates() {
+  return all(
+    `SELECT c.id contract_id, c.rent, c.mgmt_fee, c.payer_name, c.status, u.name unit_name, b.name building_name,
+       t.name tenant_name, t.biz_name, t.ceo_name
+     FROM contracts c JOIN units u ON u.id=c.unit_id JOIN buildings b ON b.id=u.building_id JOIN tenants t ON t.id=c.tenant_id
+     WHERE c.status='active' OR c.id IN (SELECT contract_id FROM moveouts WHERE moveout_date >= date('now','localtime','-6 months'))`
+  ).map((c) => ({
+    ...c,
+    keys: [...String(c.payer_name || '').split(','), c.tenant_name, c.biz_name, c.ceo_name]
+      .map(norm)
+      .filter((k) => k.length >= 2),
+  }));
+}
+
+app.post('/api/bank/parse', bankUpload.single('file'), (req, res) => {
+  if (!req.file) return res.status(400).json({ error: '파일이 없습니다' });
+  let txs;
+  try {
+    txs = parseBankFile(req.file.buffer);
+  } catch (e) {
+    return res.status(400).json({ error: e.message });
+  }
+  const cands = payerCandidates();
+  const exists = db.prepare('SELECT 1 FROM bank_transactions WHERE hash=?');
+  const payQ = db.prepare('SELECT amount_due, amount_paid FROM payments WHERE contract_id=? AND month=?');
+  const out = txs.map((t) => {
+    const d = norm(t.description);
+    const hits = cands.filter((c) => c.keys.some((k) => d.includes(k)));
+    let match = hits.length === 1 ? hits[0] : hits.find((c) => c.rent + c.mgmt_fee === t.amount) || null;
+    const month = t.tx_date.slice(0, 7);
+    const p = match && payQ.get(match.contract_id, month);
+    return {
+      ...t,
+      duplicate: !!exists.get(t.hash),
+      contract_id: match?.contract_id || null,
+      month,
+      already_paid: !!(p && p.amount_paid >= p.amount_due),
+      candidates: hits.map((c) => c.contract_id),
+    };
+  });
+  res.json({
+    rows: out,
+    contracts: cands.map(({ keys, ...c }) => c),
+  });
+});
+
+app.post('/api/bank/import', (req, res) => {
+  const { rows = [], bank } = req.body;
+  let imported = 0;
+  const exists = db.prepare('SELECT 1 FROM bank_transactions WHERE hash=?');
+  db.exec('BEGIN');
+  try {
+    for (const r of rows) {
+      if (!r.contract_id || !r.month || exists.get(r.hash)) continue;
+      run(
+        `INSERT INTO bank_transactions (tx_date, amount, description, balance, bank, hash, contract_id, month) VALUES (?,?,?,?,?,?,?,?)`,
+        r.tx_date, num(r.amount), nn(r.description), r.balance ?? null, nn(bank), r.hash, r.contract_id, r.month
+      );
+      applyPayment(r.contract_id, r.month, num(r.amount), r.tx_date);
+      imported++;
+    }
+    db.exec('COMMIT');
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
+  res.json({ ok: true, imported });
+});
+
+function applyPayment(contractId, month, delta, date) {
+  const c = get('SELECT rent, mgmt_fee FROM contracts WHERE id=?', contractId);
+  const p = get('SELECT * FROM payments WHERE contract_id=? AND month=?', contractId, month);
+  if (p) {
+    const paid = Math.max(0, p.amount_paid + delta);
+    const paidDate = delta > 0 ? (p.paid_date && p.paid_date > date ? p.paid_date : date) : paid > 0 ? p.paid_date : null;
+    run('UPDATE payments SET amount_paid=?, paid_date=? WHERE id=?', paid, paidDate, p.id);
+  } else if (delta > 0) {
+    run('INSERT INTO payments (contract_id, month, amount_due, amount_paid, paid_date) VALUES (?,?,?,?,?)',
+      contractId, month, c.rent + c.mgmt_fee, delta, date);
+  }
+}
+
+app.get('/api/bank/transactions', (req, res) => {
+  const month = req.query.month || thisMonth();
+  res.json(
+    all(`SELECT bt.*, u.name unit_name, b.name building_name, t.name tenant_name
+      FROM bank_transactions bt LEFT JOIN contracts c ON c.id=bt.contract_id LEFT JOIN units u ON u.id=c.unit_id
+      LEFT JOIN buildings b ON b.id=u.building_id LEFT JOIN tenants t ON t.id=c.tenant_id
+      WHERE bt.month=? ORDER BY bt.tx_date`, month)
+  );
+});
+app.delete('/api/bank/transactions/:id', (req, res) => {
+  const bt = get('SELECT * FROM bank_transactions WHERE id=?', req.params.id);
+  if (bt) {
+    if (bt.contract_id) applyPayment(bt.contract_id, bt.month, -bt.amount, bt.tx_date);
+    run('DELETE FROM bank_transactions WHERE id=?', bt.id);
+  }
+  res.json({ ok: true });
+});
+
 // ---------- dashboard ----------
 app.get('/api/dashboard', (req, res) => {
   const month = thisMonth();
@@ -277,7 +479,8 @@ app.get('/api/dashboard', (req, res) => {
   const pendingRefunds = all(`SELECT m.*, u.name unit_name, b.name building_name, t.name tenant_name
     FROM moveouts m JOIN contracts c ON c.id=m.contract_id JOIN units u ON u.id=c.unit_id JOIN buildings b ON b.id=u.building_id
     JOIN tenants t ON t.id=c.tenant_id WHERE m.refunded_date IS NULL ORDER BY m.moveout_date`);
-  res.json({ month, units, occupied, due: exp.due, paid: exp.paid, deposits, expiring, unpaid, vacant, pendingRefunds });
+  const taxPending = taxRows(month).filter((r) => !r.issued).length;
+  res.json({ month, units, occupied, due: exp.due, paid: exp.paid, deposits, expiring, unpaid, vacant, pendingRefunds, taxPending });
 });
 
 // ---------- error / static ----------

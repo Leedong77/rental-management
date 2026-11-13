@@ -34,7 +34,7 @@ export function Modal({ title, onClose, children, wide }) {
 export function Form({ fields, initial = {}, onSubmit, onCancel, submitLabel = '저장' }) {
   const [v, setV] = useState(() => {
     const o = {};
-    fields.forEach((f) => (o[f.name] = initial[f.name] ?? f.default ?? ''));
+    fields.forEach((f) => f.type !== 'section' && (o[f.name] = initial[f.name] ?? f.default ?? ''));
     return o;
   });
   const set = (k, val) => setV((p) => ({ ...p, [k]: val }));
@@ -47,7 +47,18 @@ export function Form({ fields, initial = {}, onSubmit, onCancel, submitLabel = '
       }}
     >
       <div className="form-grid">
-        {fields.map((f) => (
+        {fields.map((f) => f.type === 'section' ? (
+          <div key={f.name} className="form-section full">{f.label}{f.desc && <small className="muted"> {f.desc}</small>}</div>
+        ) : f.type === 'yesno' ? (
+          <label key={f.name} className={f.full ? 'full' : ''}>
+            <span>{f.label}</span>
+            <select value={String(v[f.name])} onChange={(e) => set(f.name, Number(e.target.value))}>
+              <option value="1">{f.yes || '예'}</option>
+              <option value="0">{f.no || '아니오'}</option>
+            </select>
+            {f.hint && <small className="muted">{f.hint(v)}</small>}
+          </label>
+        ) : (
           <label key={f.name} className={f.full ? 'full' : ''}>
             <span>
               {f.label}

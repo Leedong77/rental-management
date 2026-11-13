@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useFetch, PageHead, Empty, Badge, MoneyInput } from '../ui.jsx';
 import { api, won, monthStr, addMonths, todayStr } from '../api.js';
+import BankImport from '../components/BankImport.jsx';
 
 function Row({ r, month, onSaved }) {
   const [edit, setEdit] = useState(null);
@@ -62,6 +63,14 @@ export default function Payments() {
   const [month, setMonth] = useState(monthStr());
   const [rows, reload] = useFetch(`/payments?month=${month}`);
   const [filter, setFilter] = useState('');
+  const [importOpen, setImportOpen] = useState(false);
+  const [txs, reloadTx] = useFetch(`/bank/transactions?month=${month}`);
+  async function undoTx(t) {
+    if (!confirm(`${t.tx_date} ${won(t.amount)} 입금 기록을 취소할까요? 수납액에서도 빠집니다.`)) return;
+    await api.del(`/bank/transactions/${t.id}`);
+    reload();
+    reloadTx();
+  }
 
   const due = rows?.reduce((s, r) => s + r.amount_due, 0) || 0;
   const paid = rows?.reduce((s, r) => s + r.amount_paid, 0) || 0;
@@ -80,6 +89,7 @@ export default function Payments() {
           <button className={filter === '' ? 'on' : ''} onClick={() => setFilter('')}>전체</button>
           <button className={filter === 'unpaid' ? 'on' : ''} onClick={() => setFilter('unpaid')}>미납만</button>
         </div>
+        <button className="btn primary" onClick={() => setImportOpen(true)}>은행 입금내역 가져오기</button>
       </PageHead>
 
       <div className="stats">
@@ -103,6 +113,31 @@ export default function Payments() {
         )}
       </section>
       <p className="muted small">청구액은 기본으로 계약의 "월세 + 관리비"이며, 수정 버튼으로 이번 달만 바꿀 수 있습니다.</p>
+
+      {txs?.length > 0 && (
+        <section className="card">
+          <div className="card-head"><h2>{Number(m)}월 은행에서 가져온 입금</h2></div>
+          <table>
+            <thead><tr><th>입금일</th><th>은행</th><th>내용</th><th className="r">금액</th><th>호실</th><th></th></tr></thead>
+            <tbody>
+              {txs.map((t) => (
+                <tr key={t.id}>
+                  <td>{t.tx_date}</td>
+                  <td>{t.bank}</td>
+                  <td className="small">{t.description}</td>
+                  <td className="r">{won(t.amount)}</td>
+                  <td>{t.building_name} {t.unit_name} · {t.tenant_name}</td>
+                  <td className="r"><button className="btn sm ghost danger" onClick={() => undoTx(t)}>취소</button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
+
+      {importOpen && (
+        <BankImport onClose={() => setImportOpen(false)} onDone={() => { setImportOpen(false); reload(); reloadTx(); }} />
+      )}
     </>
   );
 }

@@ -3,6 +3,20 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useFetch, PageHead, Modal, Form, Empty, Badge, dday } from '../ui.jsx';
 import { api, man } from '../api.js';
 
+export function splitVat(rent, vatIncluded) {
+  rent = Number(rent) || 0;
+  if (Number(vatIncluded) !== 0) {
+    const supply = Math.round(rent / 1.1);
+    return { supply, vat: rent - supply };
+  }
+  return { supply: rent, vat: Math.round(rent * 0.1) };
+}
+function vatHint(v) {
+  if (!v.rent) return null;
+  const { supply, vat } = splitVat(v.rent, v.vat_included);
+  return `공급가액 ${supply.toLocaleString()} + 세액 ${vat.toLocaleString()} = ${(supply + vat).toLocaleString()}원`;
+}
+
 export function contractFields(units, tenants, current) {
   return [
     {
@@ -18,9 +32,15 @@ export function contractFields(units, tenants, current) {
     { name: 'start_date', label: '계약 시작일', type: 'date', required: true },
     { name: 'end_date', label: '계약 종료일', type: 'date', required: true },
     { name: 'deposit', label: '보증금', type: 'money' },
-    { name: 'rent', label: '월세', type: 'money' },
+    { name: 'rent', label: '월세', type: 'money', hint: (v) => vatHint(v) },
     { name: 'mgmt_fee', label: '관리비', type: 'money' },
     { name: 'pay_day', label: '납부일 (매월)', type: 'number', default: 1 },
+    { name: 'vat_included', label: '월세 부가세', type: 'yesno', yes: '포함', no: '별도', default: 1 },
+    { name: 'tax_invoice', label: '세금계산서 발행', type: 'yesno', yes: '매월 발행', no: '발행 안 함', default: 1 },
+    {
+      name: 'payer_name', label: '통장 입금자명', full: true,
+      placeholder: '통장에 찍히는 이름 (여러 개면 쉼표로). 비우면 임차인 이름·상호로 찾음',
+    },
     { name: 'memo', label: '특약·메모', type: 'textarea', full: true },
   ];
 }
