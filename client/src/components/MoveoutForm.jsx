@@ -1,6 +1,9 @@
 import React, { useState } from 'react';
 import { api, won, todayStr } from '../api.js';
 import { MoneyInput, FormActions, DateInput } from '../ui.jsx';
+import { FilePicker } from '../lease.jsx';
+
+export const isImage = (name) => /\.(jpe?g|png|gif|webp|bmp)$/i.test(name || '');
 
 export const CHECKLIST = [
   ['keys', '열쇠·카드키·도어락 비밀번호 회수'],
@@ -26,13 +29,33 @@ export default function MoveoutForm({ contract, existing, onSaved, onCancel }) {
     memo: existing?.memo || '',
   }));
   const set = (k, x) => setV((p) => ({ ...p, [k]: x }));
+  const [files, setFiles] = useState([]);
+  const [busy, setBusy] = useState(false);
   const refund = (contract.deposit || 0) - (Number(v.deduction) || 0);
   const done = CHECKLIST.filter(([k]) => v.checklist[k]).length;
 
   async function save(e) {
     e.preventDefault();
-    await api.put(`/moveouts/${contract.id}`, { ...v, refund_amount: refund });
-    onSaved?.();
+    setBusy(true);
+    try {
+      await api.put(`/moveouts/${contract.id}`, { ...v, refund_amount: refund });
+      // 퇴실 사진·서류: 사진은 "퇴실 사진", 나머지는 "퇴실 서류"로
+      const groups = {};
+      files.forEach((f) => (groups[isImage(f.name) || f.type.startsWith('image/') ? '퇴실 사진' : '퇴실 서류'] ||= []).push(f));
+      for (const [category, list] of Object.entries(groups)) {
+        const fd = new FormData();
+        list.forEach((f) => fd.append('files', f));
+        fd.append('category', category);
+        fd.append('contract_id', contract.id);
+        if (contract.tenant_id) fd.append('tenant_id', contract.tenant_id);
+        if (contract.unit_id) fd.append('unit_id', contract.unit_id);
+        if (contract.building_id) fd.append('building_id', contract.building_id);
+        await api.post('/documents', fd);
+      }
+      onSaved?.();
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -91,7 +114,11 @@ export default function MoveoutForm({ contract, existing, onSaved, onCancel }) {
           />
         </label>
       </div>
-      <FormActions onCancel={onCancel} submitLabel={existing ? '저장' : '퇴실 처리'} />
+      <div className="form-grid">
+        <div className="form-section full">퇴실 사진·서류<span>{existing?.photo_count ? `이미 ${existing.photo_count}개 있음 · ` : ''}여러 개 한 번에 가능</span></div>
+        <div className="full"><FilePicker files={files} onChange={setFiles} hint="방 사진, 파손 부위, 계량기 사진, 정산서 등" /></div>
+      </div>
+      <FormActions onCancel={onCancel} submitLabel={busy ? '저장 중…' : existing ? '저장' : '퇴실 처리'} />
     </form>
   );
 }

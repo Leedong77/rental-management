@@ -4,14 +4,24 @@ import { useFetch, PageHead, Section, Modal, Empty, Badge, Won, dday, Tabs, Conf
 import { api, todayStr } from '../api.js';
 import { tenantLabel } from '../lease.jsx';
 import MoveoutForm, { CHECKLIST } from '../components/MoveoutForm.jsx';
+import { Gallery } from '../components/Photos.jsx';
+
+const MOVEOUT_CATS = ['퇴실 사진', '퇴실 서류'];
 
 const dot = (s) => (s || '').replaceAll('-', '.');
+const CamIcon = () => (
+  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" style={{ verticalAlign: '-2px' }}>
+    <path d="M4 8h3l2-3h6l2 3h3v11H4z" /><circle cx="12" cy="13" r="3.5" />
+  </svg>
+);
 const firstLine = (s) => String(s || '').split(/\r?\n/)[0];
 const daysUntil = (ymd) => Math.round((new Date(ymd + 'T00:00:00') - new Date(todayStr() + 'T00:00:00')) / 86400000);
 
 /** 퇴실 한 건 상세 (오른쪽 패널) */
 function MoveoutDetail({ m, onClose, onEdit, onChanged }) {
   const done = CHECKLIST.filter(([k]) => m.checklist[k]).length;
+  const [docs] = useFetch(`/documents?contract_id=${m.contract_id}`, [m.photo_count]);
+  const files = docs?.filter((d) => MOVEOUT_CATS.includes(d.category));
   async function markRefunded() {
     await api.put(`/moveouts/${m.contract_id}`, { ...m, refunded_date: todayStr() });
     onChanged();
@@ -25,6 +35,9 @@ function MoveoutDetail({ m, onClose, onEdit, onChanged }) {
           <div><span>공제</span><b className={m.deduction ? 'neg' : ''}><Won v={m.deduction} /></b></div>
           <div className="em"><span>돌려줄 금액</span><b><Won v={m.refund_amount} /></b></div>
         </div>
+
+        <div className="form-section">퇴실 사진·서류<span>{files ? `${files.length}개` : ''}</span></div>
+        <Gallery docs={files} empty="첨부된 사진·서류가 없어요. 수정에서 추가할 수 있어요" />
 
         <div className="form-section">계약</div>
         <dl className="info">
@@ -93,7 +106,7 @@ export default function Moveouts() {
                 {planned.map((m) => (
                   <tr key={'m' + m.id} className="clickable" onClick={() => openDetail(m)}>
                     <td><span className="strong">{tenantLabel(m)}</span><span className="sub">{m.building_name} {m.unit_name}</span>{m.memo && <span className="sub note-line">특이사항 · {firstLine(m.memo)}</span>}</td>
-                    <td className="nowrap">{dot(m.moveout_date)} <span className="muted small">D-{daysUntil(m.moveout_date)}</span></td>
+                    <td className="nowrap">{dot(m.moveout_date)} <span className="muted small">D-{daysUntil(m.moveout_date)}</span>{m.photo_count > 0 && <span className="sub"><CamIcon /> {m.photo_count}</span>}</td>
                     <td><Badge tone="amber">퇴실 확정</Badge></td>
                     <td className="r"><Won v={m.deposit} /></td>
                     <td className="r strong"><Won v={m.refund_amount} /></td>
@@ -131,7 +144,7 @@ export default function Moveouts() {
                   return (
                     <tr key={m.id} className="clickable" onClick={() => openDetail(m)}>
                       <td><span className="strong">{tenantLabel(m)}</span><span className="sub">{m.building_name} {m.unit_name}</span>{m.memo && <span className="sub note-line">특이사항 · {firstLine(m.memo)}</span>}</td>
-                      <td className="nowrap">{dot(m.moveout_date)}</td>
+                      <td className="nowrap">{dot(m.moveout_date)}{m.photo_count > 0 && <span className="sub"><CamIcon /> {m.photo_count}</span>}</td>
                       <td>{done === CHECKLIST.length ? <Badge tone="green">완료</Badge> : <Badge tone="amber">{done} / {CHECKLIST.length}</Badge>}</td>
                       <td>{m.refunded_date ? <Badge tone="green">{dot(m.refunded_date)} 완료</Badge> : <Badge tone="red">대기</Badge>}</td>
                       <td className="r"><Won v={m.deposit} /></td>

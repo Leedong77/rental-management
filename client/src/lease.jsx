@@ -92,7 +92,7 @@ const ext = (name) => (name.split('.').pop() || '').toUpperCase().slice(0, 4);
 const size = (b) => (b > 1048576 ? (b / 1048576).toFixed(1) + 'MB' : Math.ceil(b / 1024) + 'KB');
 
 /** 저장 전에 고르는 첨부파일 목록 (끌어다 놓기 가능) */
-export function FilePicker({ files, onChange }) {
+export function FilePicker({ files, onChange, hint = '계약서, 신분증 사본, 사업자등록증 등' }) {
   const ref = useRef();
   const [drag, setDrag] = useState(false);
   const add = (list) => onChange([...files, ...[...list].filter((f) => !files.some((x) => x.name === f.name && x.size === f.size))]);
@@ -106,7 +106,7 @@ export function FilePicker({ files, onChange }) {
         onDrop={(e) => { e.preventDefault(); setDrag(false); add(e.dataTransfer.files); }}
       >
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M12 16V4M7 9l5-5 5 5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3" /></svg>
-        <span><b>파일을 끌어다 놓거나 눌러서 선택</b><small>계약서, 신분증 사본, 사업자등록증 등</small></span>
+        <span><b>파일을 끌어다 놓거나 눌러서 선택</b><small>{hint}</small></span>
         <input ref={ref} type="file" multiple hidden accept={DOC_ACCEPT} onChange={(e) => { add(e.target.files); e.target.value = ''; }} />
       </div>
       {files.length > 0 && (

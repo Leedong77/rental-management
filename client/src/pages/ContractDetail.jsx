@@ -5,6 +5,7 @@ import { api, man, todayStr } from '../api.js';
 import { ContractModal, TenantModal, splitVat, tenantLabel } from '../lease.jsx';
 import MoveoutForm from '../components/MoveoutForm.jsx';
 import { Uploader, DocList } from '../components/Docs.jsx';
+import { Gallery } from '../components/Photos.jsx';
 
 const dot = (s) => (s || '').replaceAll('-', '.');
 
@@ -108,6 +109,9 @@ export default function ContractDetail() {
             <dt>반환일</dt><dd>{c.moveout.refunded_date ? dot(c.moveout.refunded_date) : <Badge tone="amber">반환 대기</Badge>}</dd>
           </dl>
           {c.moveout.memo && <div className="note-box"><b>퇴실 특이사항</b>{c.moveout.memo}</div>}
+          {c.documents.some((d) => ['퇴실 사진', '퇴실 서류'].includes(d.category)) && (
+            <div style={{ marginTop: 14 }}><Gallery docs={c.documents.filter((d) => ['퇴실 사진', '퇴실 서류'].includes(d.category))} /></div>
+          )}
         </Section>
       )}
 

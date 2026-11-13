@@ -2,7 +2,7 @@ import React, { useRef, useState } from 'react';
 import { api, fileSize } from '../api.js';
 import { Empty, RowMenu } from '../ui.jsx';
 
-export const DOC_CATEGORIES = ['계약서', '사업자등록증', '신분증 사본', '등기부등본', '입주 사진', '퇴실 사진', '영수증', '기타'];
+export const DOC_CATEGORIES = ['계약서', '사업자등록증', '신분증 사본', '등기부등본', '입주 사진', '퇴실 사진', '퇴실 서류', '영수증', '기타'];
 
 export function Uploader({ link = {}, onDone, compact }) {
   const ref = useRef();

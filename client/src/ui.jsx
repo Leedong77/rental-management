@@ -25,7 +25,8 @@ export function Won({ v, man, sign }) {
 /* ---------- 오른쪽에서 열리는 패널 (입력 폼용) ---------- */
 export function Modal({ title, sub, onClose, children, wide, xl }) {
   useEffect(() => {
-    const h = (e) => e.key === 'Escape' && onClose();
+    // 위에 사진 보기·확인 팝업·달력이 떠 있으면 Esc는 그것만 닫는다
+    const h = (e) => e.key === 'Escape' && !document.querySelector('.viewer, .confirm-bg, .pop') && onClose();
     window.addEventListener('keydown', h);
     document.body.style.overflow = 'hidden';
     return () => {
