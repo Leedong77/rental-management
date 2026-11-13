@@ -1,16 +1,27 @@
 import React, { useState } from 'react';
-import { Link } from 'react-router-dom';
-import { useFetch, PageHead, Section, Stats, Stat, Tabs, Empty, Badge, MoneyInput, MonthPicker, Won } from '../ui.jsx';
+import { Link, useSearchParams } from 'react-router-dom';
+import { useFetch, PageHead, Section, Stats, Stat, Tabs, Empty, Badge, MoneyInput, MonthPicker, DateInput, Won } from '../ui.jsx';
 import { api, won, monthStr, todayStr } from '../api.js';
 import { tenantLabel } from '../lease.jsx';
 import BankImport from '../components/BankImport.jsx';
 
 const dot = (s) => (s || '').replaceAll('-', '.');
 
+// 납부일이 아직 안 왔으면 "예정", 지났으면 "미납"
+function dueState(r, month) {
+  const t = todayStr();
+  const [y, m] = month.split('-').map(Number);
+  const day = String(Math.min(r.pay_day || 1, new Date(y, m, 0).getDate())).padStart(2, '0');
+  return `${month}-${day}` > t ? 'plan' : 'late';
+}
+
 function Row({ r, month, onSaved }) {
   const [edit, setEdit] = useState(null);
   const paid = r.amount_paid >= r.amount_due && r.amount_due > 0;
-  const status = paid ? <Badge tone="green">완납</Badge> : r.amount_paid > 0 ? <Badge tone="amber">일부</Badge> : <Badge tone="red">미납</Badge>;
+  const late = dueState(r, month) === 'late';
+  const status = paid ? <Badge tone="green">완납</Badge>
+    : r.amount_paid > 0 ? <Badge tone="amber">일부 입금</Badge>
+    : late ? <Badge tone="red">미납</Badge> : <Badge>예정</Badge>;
 
   async function save(data) {
     await api.put('/payments', { contract_id: r.contract_id, month, ...data });
@@ -33,7 +44,7 @@ function Row({ r, month, onSaved }) {
         <td className="nowrap">{r.pay_day}일</td>
         <td><MoneyInput value={edit.amount_due} onChange={(x) => setEdit({ ...edit, amount_due: x })} /></td>
         <td><MoneyInput value={edit.amount_paid} onChange={(x) => setEdit({ ...edit, amount_paid: x })} /></td>
-        <td><input type="date" value={edit.paid_date || ''} onChange={(e) => setEdit({ ...edit, paid_date: e.target.value })} /></td>
+        <td><DateInput compact value={edit.paid_date || ''} onChange={(x) => setEdit({ ...edit, paid_date: x })} /></td>
         <td><input value={edit.memo || ''} placeholder="메모" onChange={(e) => setEdit({ ...edit, memo: e.target.value })} /></td>
         <td className="r nowrap" colSpan={2}>
           <button className="btn sm primary" onClick={() => save(edit)}>저장</button>{' '}
@@ -66,7 +77,8 @@ function Row({ r, month, onSaved }) {
 }
 
 export default function Payments() {
-  const [month, setMonth] = useState(monthStr());
+  const [params] = useSearchParams();
+  const [month, setMonth] = useState(params.get('month') || monthStr());
   const [rows, reload] = useFetch(`/payments?month=${month}`);
   const [filter, setFilter] = useState('all');
   const [importOpen, setImportOpen] = useState(false);
@@ -83,6 +95,7 @@ export default function Payments() {
   const paid = list.reduce((s, r) => s + r.amount_paid, 0);
   const owed = list.reduce((s, r) => s + Math.max(0, r.amount_due - r.amount_paid), 0);
   const unpaid = list.filter((r) => r.amount_paid < r.amount_due);
+  const lateCount = unpaid.filter((r) => dueState(r, month) === 'late').length;
   const shown = filter === 'unpaid' ? unpaid : list;
   const rate = due ? Math.round((paid / due) * 100) : 0;
   const m = Number(month.split('-')[1]);
@@ -100,10 +113,10 @@ export default function Payments() {
       <Stats>
         <Stat label={`${m}월 청구`}><Won v={due} /></Stat>
         <Stat label="입금" bar={rate} sub={`${rate}% 수납`}><Won v={paid} /></Stat>
-        <Stat label="미수" tone={owed ? 'neg' : ''} sub={`${unpaid.length}건`}><Won v={owed} /></Stat>
+        <Stat label="아직 안 들어온 돈" tone={lateCount ? 'neg' : ''} sub={`납부일 지난 것 ${lateCount}건 · 예정 ${unpaid.length - lateCount}건`}><Won v={owed} /></Stat>
       </Stats>
 
-      <Tabs value={filter} onChange={setFilter} items={[['all', '전체', list.length], ['unpaid', '미납', unpaid.length]]} />
+      <Tabs value={filter} onChange={setFilter} items={[['all', '전체', list.length], ['unpaid', '안 들어온 것', unpaid.length]]} />
       <div className="section scroll-x">
         {!rows ? null : shown.length === 0 ? (
           <Empty>{list.length ? `${m}월 미납이 없습니다` : '이 달에 해당하는 계약이 없습니다'}</Empty>

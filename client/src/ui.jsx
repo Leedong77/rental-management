@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from './api.js';
+import { DateInput } from './components/Pickers.jsx';
 
 export function useFetch(url, deps = []) {
   const [data, setData] = useState(null);
@@ -22,7 +23,7 @@ export function Won({ v, man, sign }) {
 }
 
 /* ---------- 오른쪽에서 열리는 패널 (입력 폼용) ---------- */
-export function Modal({ title, sub, onClose, children, wide }) {
+export function Modal({ title, sub, onClose, children, wide, xl }) {
   useEffect(() => {
     const h = (e) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', h);
@@ -34,7 +35,7 @@ export function Modal({ title, sub, onClose, children, wide }) {
   }, [onClose]);
   return (
     <div className="sheet-bg" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <aside className={'sheet' + (wide ? ' wide' : '')} role="dialog" aria-label={title}>
+      <aside className={'sheet' + (xl ? ' xl' : wide ? ' wide' : '')} role="dialog" aria-label={title}>
         <header className="sheet-head">
           <div>
             <h3>{title}</h3>
@@ -107,6 +108,8 @@ export function Field({ f, v, set }) {
     input = <textarea rows={3} value={v[f.name]} placeholder={f.placeholder} onChange={(e) => set(f.name, e.target.value)} />;
   } else if (f.type === 'money') {
     input = <MoneyInput value={v[f.name]} onChange={(x) => set(f.name, x)} />;
+  } else if (f.type === 'date') {
+    input = <DateInput value={v[f.name]} required={f.required} onChange={(x) => set(f.name, x)} />;
   } else {
     input = (
       <input
@@ -194,28 +197,7 @@ export function Tabs({ value, onChange, items }) {
   );
 }
 
-export function MonthPicker({ value, onChange }) {
-  const ref = useRef();
-  const [y, m] = value.split('-').map(Number);
-  const shift = (n) => {
-    const d = new Date(y, m - 1 + n, 1);
-    onChange(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`);
-  };
-  return (
-    <div className="month-picker">
-      <button type="button" onClick={() => shift(-1)} aria-label="이전 달">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M15 6l-6 6 6 6" /></svg>
-      </button>
-      <label className="month-label" onClick={() => ref.current?.showPicker?.()}>
-        {y}년 {m}월
-        <input ref={ref} type="month" value={value} onChange={(e) => e.target.value && onChange(e.target.value)} tabIndex={-1} />
-      </label>
-      <button type="button" onClick={() => shift(1)} aria-label="다음 달">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M9 6l6 6-6 6" /></svg>
-      </button>
-    </div>
-  );
-}
+export { MonthSwitcher as MonthPicker, DateInput, MonthInput } from './components/Pickers.jsx';
 
 export function Empty({ children }) {
   return <div className="empty">{children}</div>;

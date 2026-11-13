@@ -82,7 +82,7 @@ export default function App() {
   const loc = useLocation();
   const [counts, setCounts] = useState({});
   useEffect(() => {
-    api.get('/dashboard').then((d) => setCounts({ unpaid: d.unpaid.length, tax: d.taxPending })).catch(() => {});
+    api.get('/dashboard').then((d) => setCounts(d.badges)).catch(() => {});
     window.scrollTo(0, 0);
   }, [loc.pathname]);
 

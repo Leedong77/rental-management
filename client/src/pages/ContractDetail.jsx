@@ -168,7 +168,7 @@ export default function ContractDetail() {
         </Section>
       )}
 
-      <div style={{ borderTop: '1px solid var(--line)', paddingTop: 18 }}>
+      <div style={{ padding: '6px 4px' }}>
         <button className="link-btn danger" onClick={remove}>이 계약 삭제</button>
       </div>
 

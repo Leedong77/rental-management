@@ -1,8 +1,9 @@
 import React, { useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { useFetch, PageHead, Section, Stats, Stat, Empty, Modal, MoneyInput, MonthPicker, FormActions, Won } from '../ui.jsx';
+import { Link, useSearchParams } from 'react-router-dom';
+import { useFetch, PageHead, Section, Stats, Stat, Empty, Modal, MoneyInput, MonthPicker, DateInput, FormActions, Won } from '../ui.jsx';
 import { api, monthStr, todayStr } from '../api.js';
 import { tenantLabel } from '../lease.jsx';
+import HometaxImport from '../components/HometaxImport.jsx';
 
 const dot = (s) => (s || '').replaceAll('-', '.');
 
@@ -40,7 +41,7 @@ function IssueModal({ row, month, onClose, onSaved }) {
           {row.biz_no ? `사업자번호 ${row.biz_no}` : '사업자번호 없음'} · {row.email || '이메일 없음'}
         </div>
         <div className="form-grid">
-          <label className="field"><span className="field-label">작성일자</span><input type="date" required value={v.issue_date} onChange={(e) => set('issue_date', e.target.value)} /></label>
+          <label className="field"><span className="field-label">작성일자</span><DateInput required value={v.issue_date} onChange={(x) => set('issue_date', x)} /></label>
           <label className="field"><span className="field-label">승인번호</span><input value={v.approval_no} placeholder="선택" onChange={(e) => set('approval_no', e.target.value)} /></label>
           <label className="field"><span className="field-label">공급가액</span><MoneyInput value={v.supply_amount} onChange={(x) => set('supply_amount', x)} /></label>
           <label className="field"><span className="field-label">세액</span><MoneyInput value={v.vat_amount} onChange={(x) => set('vat_amount', x)} /></label>
@@ -59,12 +60,104 @@ function IssueModal({ row, month, onClose, onSaved }) {
   );
 }
 
+const fmtBiz = (d) => (d && d.length === 10 ? `${d.slice(0, 3)}-${d.slice(3, 5)}-${d.slice(5)}` : d || '–');
+
+/** 홈택스 엑셀에서 가져온 원본 그대로 (그 달 작성분) */
+function HometaxRecords({ month, records, summary, onRelink, onChange }) {
+  const [leases] = useFetch('/leases');
+  const m = Number(month.split('-')[1]);
+  const list = records || [];
+  const unlinked = list.filter((r) => !r.contract_id).length;
+  async function link(r, contractId) {
+    if (!contractId) return;
+    await api.post(`/hometax-records/${r.id}/link`, { contract_id: contractId });
+    onChange();
+  }
+  return (
+    <Section
+      title={`홈택스 발급 내역 · ${m}월 작성분`}
+      count={list.length}
+      actions={
+        <>
+          {summary?.total > 0 && (
+            <span className="muted small">
+              전체 보관 {summary.total}건{summary.first && ` (${summary.first.replace('-', '.')}–${summary.last.replace('-', '.')})`}
+              {summary.unlinked > 0 && ` · 연결 안 됨 ${summary.unlinked}건`}
+            </span>
+          )}
+          {summary?.unlinked > 0 && <button className="btn sm" onClick={onRelink}>다시 연결</button>}
+        </>
+      }
+    >
+      {list.length === 0 ? (
+        <div className="empty">이 달에 가져온 홈택스 내역이 없습니다</div>
+      ) : (
+        <div className="scroll-x">
+          <table className="ledger">
+            <thead>
+              <tr>
+                <th>작성일자</th><th>승인번호</th><th>공급받는자</th><th>사업자번호</th>
+                <th className="r">공급가액</th><th className="r">세액</th><th className="r">합계</th><th>종류</th><th>연결된 계약</th>
+              </tr>
+            </thead>
+            <tbody>
+              {list.map((r) => (
+                <tr key={r.id}>
+                  <td className="nowrap">{dot(r.issue_date)}</td>
+                  <td className="nowrap mono">{r.approval_no}</td>
+                  <td>{r.buyer_name || '–'}{r.buyer_ceo && <span className="sub">{r.buyer_ceo}</span>}</td>
+                  <td className="nowrap">{fmtBiz(r.buyer_biz_no)}</td>
+                  <td className="r"><Won v={r.supply} /></td>
+                  <td className="r"><Won v={r.vat} /></td>
+                  <td className="r strong"><Won v={r.total} /></td>
+                  <td className="muted nowrap">{(r.kind || '').split(' ')[0] || '–'}</td>
+                  <td>
+                    {r.contract_id ? (
+                      <Link className="strong" to={`/contracts/${r.contract_id}`}>{r.biz_name || r.tenant_name}<span className="sub">{r.building_name} {r.unit_name}</span></Link>
+                    ) : (
+                      <select className="warn" value="" onChange={(e) => link(r, e.target.value)} style={{ minWidth: 180 }}>
+                        <option value="">연결 안 됨 — 계약 선택</option>
+                        {(leases?.contracts || []).map((c) => (
+                          <option key={c.id} value={c.id}>{c.biz_name || c.tenant_name} · {c.building_name} {c.unit_name}</option>
+                        ))}
+                      </select>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr>
+                <td colSpan={4}>합계 {list.length}건{unlinked > 0 && <span className="muted"> · 연결 안 됨 {unlinked}건</span>}</td>
+                <td className="r"><Won v={list.reduce((s, r) => s + r.supply, 0)} /></td>
+                <td className="r"><Won v={list.reduce((s, r) => s + r.vat, 0)} /></td>
+                <td className="r"><Won v={list.reduce((s, r) => s + r.total, 0)} /></td>
+                <td colSpan={2} />
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      )}
+    </Section>
+  );
+}
+
+// 그 달 말일 (세금계산서는 매달 말일에 발행)
+export const lastDay = (ym) => {
+  const [y, m] = ym.split('-').map(Number);
+  return `${ym}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`;
+};
+
 export default function TaxInvoices() {
-  const [month, setMonth] = useState(monthStr());
+  const [params] = useSearchParams();
+  const [month, setMonth] = useState(params.get('month') || monthStr());
   const [rows, reload] = useFetch(`/tax-invoices?month=${month}`);
+  const [records, reloadRecords] = useFetch(`/hometax-records?month=${month}`);
+  const [summary, reloadSummary] = useFetch('/hometax-records/summary');
   const [checked, setChecked] = useState(new Set());
-  const [bulkDate, setBulkDate] = useState(todayStr());
+  const [bulkDate, setBulkDate] = useState(lastDay(params.get('month') || monthStr()));
   const [edit, setEdit] = useState(null);
+  const [importOpen, setImportOpen] = useState(false);
   const m = Number(month.split('-')[1]);
 
   const pending = (rows || []).filter((r) => !r.issued);
@@ -79,6 +172,13 @@ export default function TaxInvoices() {
   function changeMonth(mm) {
     setMonth(mm);
     setChecked(new Set());
+    setBulkDate(lastDay(mm));
+  }
+  const reloadAll = () => { reload(); reloadRecords(); reloadSummary(); };
+  async function relink() {
+    const r = await api.post('/hometax-records/relink', {});
+    alert(r.linked ? `${r.linked}건을 새로 연결했습니다.` : `연결할 수 있는 건이 없습니다. (연결 안 된 원본 ${r.checked}건)\n임차인 정보에 사업자등록번호를 넣었는지 확인하세요.`);
+    reloadAll();
   }
   async function bulkIssue() {
     if (!checked.size) return;
@@ -97,6 +197,10 @@ export default function TaxInvoices() {
     <div className="page">
       <PageHead title="세금계산서" sub="매달 할 일">
         <MonthPicker value={month} onChange={changeMonth} />
+        <button className="btn primary" onClick={() => setImportOpen(true)}>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14" /></svg>
+          홈택스 엑셀 가져오기
+        </button>
         <a className="btn" href="https://www.hometax.go.kr" target="_blank" rel="noreferrer">
           홈택스
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M7 17 17 7M9 7h8v8" /></svg>
@@ -104,9 +208,10 @@ export default function TaxInvoices() {
       </PageHead>
 
       <Stats>
-        <Stat label={`${m}월 발행 대상`} sub={<>합계 <Won v={sum(rows || [])} /></>}>{rows?.length ?? 0}<span className="unit">건</span></Stat>
-        <Stat label="발행 완료" bar={rows?.length ? (issued.length / rows.length) * 100 : 0}>{issued.length}<span className="unit">건</span></Stat>
+        <Stat label={`${m}월 발행 대상`}>{rows?.length ?? 0}<span className="unit">건</span></Stat>
+        <Stat label="발행 완료">{issued.length}<span className="unit">건</span></Stat>
         <Stat label="남은 것" tone={pending.length ? 'neg' : ''}>{pending.length}<span className="unit">건</span></Stat>
+        <Stat label="발행일 (말일)">{m}<span className="unit">월</span> {Number(lastDay(month).slice(8))}<span className="unit">일</span></Stat>
       </Stats>
 
       <Section
@@ -115,7 +220,7 @@ export default function TaxInvoices() {
         actions={pending.length > 0 && (
           <>
             <span className="muted small">작성일자</span>
-            <input type="date" value={bulkDate} onChange={(e) => setBulkDate(e.target.value)} style={{ width: 150, height: 32 }} />
+            <DateInput compact required value={bulkDate} onChange={setBulkDate} />
             <button className="btn primary sm" disabled={!checked.size} onClick={bulkIssue}>
               {checked.size ? `${checked.size}건 발행 완료로` : '선택해서 발행 완료로'}
             </button>
@@ -193,9 +298,18 @@ export default function TaxInvoices() {
             </table>
           </div>
         )}
-        <p className="note">홈택스에서 발행 → 여기서 "발행 완료로" → 홈택스 PDF를 첨부하면 달마다 서류함에 보관됩니다. 입금 여부와 상관없이 계약 중인 모든 대상이 나옵니다.</p>
+        <p className="note">홈택스에서 발행 → 홈택스 발급목록 엑셀을 "홈택스 엑셀 가져오기"로 올리면 자동으로 발행 완료가 됩니다. 직접 체크해도 됩니다. 입금 여부와 상관없이 계약 중인 모든 대상이 나옵니다.</p>
       </Section>
 
+      <HometaxRecords
+        month={month}
+        records={records}
+        summary={summary}
+        onRelink={relink}
+        onChange={reloadAll}
+      />
+
+      {importOpen && <HometaxImport onClose={() => setImportOpen(false)} onDone={() => { setImportOpen(false); reloadAll(); }} />}
       {edit && <IssueModal row={edit} month={month} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); reload(); }} />}
     </div>
   );

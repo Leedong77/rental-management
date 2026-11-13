@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { api, won, todayStr } from '../api.js';
-import { MoneyInput, FormActions } from '../ui.jsx';
+import { MoneyInput, FormActions, DateInput } from '../ui.jsx';
 
 export const CHECKLIST = [
   ['keys', '열쇠·카드키·도어락 비밀번호 회수'],
@@ -41,7 +41,7 @@ export default function MoveoutForm({ contract, existing, onSaved, onCancel }) {
       <div className="form-grid">
         <label className="field">
           <span className="field-label">퇴실일<b className="req">*</b></span>
-          <input type="date" required value={v.moveout_date} onChange={(e) => set('moveout_date', e.target.value)} />
+          <DateInput required value={v.moveout_date} onChange={(x) => set('moveout_date', x)} />
         </label>
         <label className="field">
           <span className="field-label">보증금</span>
@@ -79,7 +79,7 @@ export default function MoveoutForm({ contract, existing, onSaved, onCancel }) {
         </label>
         <label className="field">
           <span className="field-label">보증금 반환일</span>
-          <input type="date" value={v.refunded_date} onChange={(e) => set('refunded_date', e.target.value)} />
+          <DateInput value={v.refunded_date} placeholder="아직 안 돌려줌" onChange={(x) => set('refunded_date', x)} />
           <small className="field-hint">돌려준 뒤에 입력하세요</small>
         </label>
         <label className="field full">

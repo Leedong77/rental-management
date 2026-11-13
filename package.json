@@ -7,7 +7,8 @@
   "scripts": {
     "dev": "concurrently -n server,client -c blue,green \"node --watch --no-warnings=ExperimentalWarning server/index.js\" \"vite\"",
     "build": "vite build",
-    "start": "npm run build && node --no-warnings=ExperimentalWarning server/index.js"
+    "start": "npm run build && node --no-warnings=ExperimentalWarning server/index.js",
+    "test": "node scripts/simulate.mjs"
   },
   "dependencies": {
     "express": "^5.1.0",

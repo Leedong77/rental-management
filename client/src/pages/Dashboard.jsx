@@ -5,16 +5,16 @@ import { tenantLabel } from '../lease.jsx';
 
 const dot = (s) => (s || '').replaceAll('-', '.');
 
-function Todo({ to, tone, title, desc, right }) {
+function Todo({ to, tone, title, desc, right, amount }) {
   return (
     <li>
       <Link to={to}>
         <span className={'todo-mark ' + tone} />
-        <span>
+        <span className="todo-text">
           <span className="todo-title">{title}</span>
-          {desc && <span className="todo-desc"> · {desc}</span>}
+          {desc && <span className="todo-desc">{desc}</span>}
         </span>
-        <span className="muted small">{right}</span>
+        <span className="todo-right">{amount ? <Won v={amount} /> : right}</span>
         <span className="todo-arrow">›</span>
       </Link>
     </li>
@@ -27,14 +27,8 @@ export default function Dashboard() {
   const m = Number(d.month.split('-')[1]);
   const rate = d.due ? Math.round((d.paid / d.due) * 100) : 0;
   const owed = d.unpaid.reduce((s, r) => s + (r.due - r.paid), 0);
-  const today = new Date().toLocaleDateString('ko-KR', { month: 'long', day: 'numeric', weekday: 'long' });
-
-  const todos = [];
-  if (d.unpaid.length) todos.push({ to: '/payments', tone: 'neg', title: `월세 미납 ${d.unpaid.length}건`, desc: d.unpaid.slice(0, 3).map(tenantLabel).join(', ') + (d.unpaid.length > 3 ? ' 외' : ''), right: <Won v={owed} /> });
-  if (d.taxPending) todos.push({ to: '/tax-invoices', tone: 'neg', title: `${m}월 세금계산서 ${d.taxPending}건 미발행`, desc: '홈택스에서 발행 후 체크' });
-  const soon = d.expiring.filter((c) => c.days_left <= 30);
-  if (soon.length) todos.push({ to: '/tenants', tone: 'warn', title: `30일 안에 계약 만료 ${soon.length}건`, desc: soon.map(tenantLabel).join(', '), right: '연장 또는 퇴실 준비' });
-  if (d.pendingRefunds.length) todos.push({ to: '/moveouts', tone: 'warn', title: `보증금 반환 대기 ${d.pendingRefunds.length}건`, right: <Won v={d.pendingRefunds.reduce((s, x) => s + x.refund_amount, 0)} /> });
+  const today = new Date(d.today + 'T00:00:00').toLocaleDateString('ko-KR', { month: 'long', day: 'numeric', weekday: 'long' });
+  const todos = d.todos;
 
   return (
     <div className="page">
@@ -42,14 +36,17 @@ export default function Dashboard() {
 
       <Stats>
         <Stat label={`${m}월 수납`} bar={rate} sub={<>청구 <Won v={d.due} /> 중 {rate}%</>} to="/payments"><Won v={d.paid} /></Stat>
-        <Stat label="미수금" tone={owed ? 'neg' : ''} sub={`${d.unpaid.length}건`} to="/payments"><Won v={owed} /></Stat>
+        <Stat label="미수금" tone={owed ? 'neg' : ''} sub={`납부일 지난 것 ${d.unpaid.length}건`} to="/payments"><Won v={owed} /></Stat>
         <Stat label="입주" sub={`공실 ${d.units - d.occupied}실`} to="/buildings">{d.occupied}<span className="unit">/ {d.units}실</span></Stat>
         <Stat label="맡고 있는 보증금" sub="계약 중 기준"><Won v={d.deposits} man /></Stat>
       </Stats>
 
-      <Section title="이번 달 할 일" count={todos.length || undefined}>
+      <Section title="할 일" count={todos.length || undefined}>
         {todos.length === 0 ? (
-          <ul className="todo"><li><div className="row"><span className="todo-mark ok" /><span className="todo-title">밀린 일이 없습니다</span><span /><span /></div></li></ul>
+          <div className="todo-empty">
+            <span className="todo-mark ok" />
+            <span><b>밀린 일이 없습니다</b><small>세금계산서는 말일 5일 전부터 여기에 나타나요</small></span>
+          </div>
         ) : (
           <ul className="todo">{todos.map((t, i) => <Todo key={i} {...t} />)}</ul>
         )}
@@ -57,14 +54,14 @@ export default function Dashboard() {
 
       <div className="grid2">
         <Section title="미납" count={d.unpaid.length} actions={<Link to="/payments">월세 수납 →</Link>}>
-          {d.unpaid.length === 0 ? <Empty>{m}월 미납이 없습니다</Empty> : (
+          {d.unpaid.length === 0 ? <Empty>납부일이 지난 미납이 없습니다</Empty> : (
             <table>
               <tbody>
                 {d.unpaid.map((r) => (
-                  <tr key={r.contract_id}>
+                  <tr key={r.contract_id + r.month}>
                     <td>
                       <Link className="strong" to={`/contracts/${r.contract_id}`}>{tenantLabel(r)}</Link>
-                      <span className="sub">{r.building_name} {r.unit_name} · 매월 {r.pay_day}일</span>
+                      <span className="sub">{r.building_name} {r.unit_name} · {Number(r.month.slice(5))}월분 · 매월 {r.pay_day}일</span>
                     </td>
                     <td className="muted nowrap">{r.tenant_phone}</td>
                     <td className="r neg"><Won v={r.due - r.paid} /></td>

@@ -35,13 +35,13 @@ export const TENANT_FIELDS = [
   { name: 'memo', label: '메모', type: 'textarea', full: true },
 ];
 
-export function contractFields(units, current) {
+export function contractFields(units, current, { allUnits = false } = {}) {
   return [
     { name: 's_unit', type: 'section', label: '호실과 기간' },
     {
       name: 'unit_id', label: '호실', type: 'select', required: true, full: true,
       options: units
-        .filter((u) => !u.contract_id || u.contract_id === current?.id)
+        .filter((u) => allUnits || !u.contract_id || u.contract_id === current?.id)
         .map((u) => ({ value: u.id, label: `${u.building_name} ${u.name}` })),
     },
     { name: 'start_date', label: '시작일', type: 'date', required: true },
@@ -138,6 +138,7 @@ export function NewLeaseModal({ presetTenantId, onClose, onSaved }) {
   const set = (k, x) => setV((p) => ({ ...p, [k]: x }));
   const [files, setFiles] = useState([]);
   const [busy, setBusy] = useState(false);
+  const [past, setPast] = useState(false); // 이미 끝난 지난 계약 등록
   if (!units || !tenants) return null;
 
   async function submit(e) {
@@ -148,7 +149,7 @@ export function NewLeaseModal({ presetTenantId, onClose, onSaved }) {
       const res = await api.post('/leases', {
         tenant_id: mode === 'existing' ? Number(tenantId) : null,
         tenant: mode === 'new' ? pick(TENANT_FIELDS) : null,
-        contract: pick(contractFields([])),
+        contract: { ...pick(contractFields([])), status: past ? 'ended' : 'active' },
       });
       if (files.length) {
         const unit = units.find((u) => String(u.id) === String(v.unit_id));
@@ -178,6 +179,14 @@ export function NewLeaseModal({ presetTenantId, onClose, onSaved }) {
             <button type="button" className={mode === 'existing' ? 'on' : ''} onClick={() => setMode('existing')}>이미 등록된 임차인</button>
           </div>
         </div>
+        <div className="picker">
+          <span className="field-label">계약 상태</span>
+          <div className="toggle">
+            <button type="button" className={!past ? 'on' : ''} onClick={() => setPast(false)}>지금 계약 중</button>
+            <button type="button" className={past ? 'on' : ''} onClick={() => setPast(true)}>지난 계약 (이미 끝남)</button>
+          </div>
+          {past && <small className="field-hint">지난 자료를 정리할 때 써요. 지금 다른 임차인이 있는 호실도 고를 수 있고, 기간만 겹치지 않으면 됩니다.</small>}
+        </div>
         <div className="form-grid">
           {mode === 'existing' ? (
             <label className="field full">
@@ -192,8 +201,8 @@ export function NewLeaseModal({ presetTenantId, onClose, onSaved }) {
           ) : (
             TENANT_FIELDS.filter((f) => f.name !== 'memo').map((f) => <Field key={f.name} f={f} v={v} set={set} />)
           )}
-          {vacant.length === 0 && <div className="callout full">빈 호실이 없습니다. 건물·호실에서 호실을 먼저 추가하세요.</div>}
-          {contractFields(units).map((f) => <Field key={f.name} f={f} v={v} set={set} />)}
+          {!past && vacant.length === 0 && <div className="callout full">빈 호실이 없습니다. 건물·호실에서 호실을 먼저 추가하세요.</div>}
+          {contractFields(units, null, { allUnits: past }).map((f) => <Field key={f.name} f={f} v={v} set={set} />)}
           <div className="form-section full">계약서 첨부<span>PDF, 한글(hwp), 워드, 사진 등 · 여러 개 가능</span></div>
           <div className="full"><FilePicker files={files} onChange={setFiles} /></div>
         </div>

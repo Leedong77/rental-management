@@ -11,6 +11,14 @@ fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 export const db = new DatabaseSync(path.join(DATA_DIR, 'rental.db'));
 db.exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;');
 
+// 오늘 날짜. 테스트할 때만 FAKE_TODAY=2026-11-26 처럼 바꿔서 돌린다
+export const today = () => {
+  if (process.env.FAKE_TODAY) return process.env.FAKE_TODAY;
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+db.function('app_today', { deterministic: false }, () => today());
+
 db.exec(`
 CREATE TABLE IF NOT EXISTS buildings (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -119,6 +127,36 @@ CREATE TABLE IF NOT EXISTS bank_transactions (
   imported_at TEXT DEFAULT (datetime('now','localtime'))
 );
 `);
+
+// 홈택스 발급목록 엑셀 원본 (임차인과 연결되지 않은 것도 모두 보관)
+db.exec(`
+CREATE TABLE IF NOT EXISTS hometax_records (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  approval_no TEXT NOT NULL UNIQUE,
+  issue_date TEXT NOT NULL,
+  month TEXT NOT NULL,
+  supplier_biz_no TEXT,
+  buyer_biz_no TEXT,
+  buyer_name TEXT,
+  buyer_ceo TEXT,
+  buyer_email TEXT,
+  supply INTEGER,
+  vat INTEGER,
+  total INTEGER,
+  kind TEXT,
+  note TEXT,
+  contract_id INTEGER REFERENCES contracts(id) ON DELETE SET NULL,
+  imported_at TEXT DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS hometax_records_month ON hometax_records(month);
+`);
+
+// 설정값
+db.exec(`CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)`);
+export const getSetting = (k) => db.prepare('SELECT value FROM settings WHERE key=?').get(k)?.value ?? null;
+export const setSetting = (k, v) => db.prepare('INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(k, v);
+// 장부를 쓰기 시작한 달: 이 달 이전의 미납·미발행은 할 일에 넣지 않는다 (지난 자료를 올려도 할 일이 넘치지 않게)
+if (!getSetting('track_from')) setSetting('track_from', today().slice(0, 7));
 
 // ---- 기존 DB에 새 컬럼 추가 (이미 있으면 건너뜀) ----
 function addColumns(table, defs) {

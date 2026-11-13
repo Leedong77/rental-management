@@ -4,8 +4,9 @@ import path from 'node:path';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { db, UPLOAD_DIR } from './db.js';
+import { db, UPLOAD_DIR, today, getSetting } from './db.js';
 import { parseBankFile } from './bank.js';
+import { parseHometaxFile } from './hometax.js';
 
 const bankUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 
@@ -43,11 +44,14 @@ function crud(table, fields, { numeric = [] } = {}) {
   return r;
 }
 
-const today = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-};
 const thisMonth = () => today().slice(0, 7);
+
+// 계약이 그 달에 걸쳐 있는가 (? 두 개 = 같은 YYYY-MM)
+// - 시작한 달부터
+// - 계약 중이면 끝나는 날이 지나도 계속 (묵시적 갱신, 퇴실 처리 전까지)
+// - 종료된 계약은 퇴실일(없으면 종료일)이 있는 달까지
+const COVERS = `(substr(c.start_date,1,7) <= ? AND (c.status='active' OR
+  substr(COALESCE((SELECT mo.moveout_date FROM moveouts mo WHERE mo.contract_id=c.id), c.end_date),1,7) >= ?))`;
 
 // ---------- buildings ----------
 app.get('/api/buildings', (req, res) => {
@@ -69,7 +73,7 @@ app.get('/api/units', (req, res) => {
   res.json(
     all(`SELECT u.*, b.name building_name,
       c.id contract_id, c.end_date, c.rent, c.deposit, t.name tenant_name, t.biz_name,
-      CAST(julianday(c.end_date) - julianday('now','localtime') AS INTEGER) days_left
+      CAST(julianday(c.end_date) - julianday(app_today()) AS INTEGER) days_left
       FROM units u JOIN buildings b ON b.id=u.building_id
       LEFT JOIN contracts c ON c.unit_id=u.id AND c.status='active'
       LEFT JOIN tenants t ON t.id=c.tenant_id
@@ -95,7 +99,7 @@ app.use('/api/tenants', crud('tenants', [
 // ---------- contracts ----------
 const CONTRACT_SELECT = `SELECT c.*, u.name unit_name, b.name building_name, b.id building_id,
   t.name tenant_name, t.phone tenant_phone, t.biz_name, t.biz_no, t.email, t.tenant_type,
-  CAST(julianday(c.end_date) - julianday('now','localtime') AS INTEGER) days_left
+  CAST(julianday(c.end_date) - julianday(app_today()) AS INTEGER) days_left
   FROM contracts c JOIN units u ON u.id=c.unit_id JOIN buildings b ON b.id=u.building_id
   JOIN tenants t ON t.id=c.tenant_id`;
 
@@ -120,18 +124,47 @@ app.get('/api/contracts/:id', (req, res) => {
 const C_FIELDS = ['unit_id', 'tenant_id', 'start_date', 'end_date', 'deposit', 'rent', 'mgmt_fee', 'pay_day', 'memo',
   'vat_included', 'tax_invoice', 'payer_name'];
 const C_NUM = ['deposit', 'rent', 'mgmt_fee', 'pay_day', 'vat_included', 'tax_invoice'];
-function checkUnitFree(unitId, exceptId = 0) {
-  return !get(`SELECT id FROM contracts WHERE unit_id=? AND status='active' AND id<>?`, unitId, exceptId);
+const isDate = (s) => /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(String(s || ''));
+/** 계약 입력값 검사. 문제가 있으면 오류 문장, 없으면 null */
+function contractProblem(c, { exceptId = 0, status = 'active' } = {}) {
+  if (!c.unit_id || !get('SELECT 1 FROM units WHERE id=?', c.unit_id)) return '호실을 선택하세요';
+  if (!isDate(c.start_date) || !isDate(c.end_date)) return '계약 시작일과 종료일을 입력하세요';
+  if (c.start_date > c.end_date) return '종료일이 시작일보다 빠릅니다';
+  const pd = num(c.pay_day);
+  if (pd && (pd < 1 || pd > 31)) return '납부일은 1~31일 사이로 입력하세요';
+  if (['deposit', 'rent', 'mgmt_fee'].some((k) => num(c[k]) < 0)) return '금액은 0 이상이어야 합니다';
+  return overlapProblem(c.unit_id, c.start_date, status === 'active' ? '9999-12-31' : c.end_date, exceptId);
+}
+/** 같은 호실에서 기간이 겹치는 계약이 있는가
+ *  - 계약 중인 계약은 퇴실 전까지 계속 이어진다고 본다
+ *  - 종료된 계약은 퇴실일(없으면 종료일)까지 */
+function overlapProblem(unitId, start, end, exceptId = 0) {
+  const o = get(
+    `SELECT c.id, c.start_date, t.name tenant_name, t.biz_name, c.status,
+       CASE WHEN c.status='active' THEN '9999-12-31' ELSE COALESCE(m.moveout_date, c.end_date) END eff_end
+     FROM contracts c JOIN tenants t ON t.id=c.tenant_id LEFT JOIN moveouts m ON m.contract_id=c.id
+     WHERE c.unit_id=? AND c.id<>? AND c.start_date <= ? AND
+       (CASE WHEN c.status='active' THEN '9999-12-31' ELSE COALESCE(m.moveout_date, c.end_date) END) >= ?`,
+    unitId, exceptId, end, start
+  );
+  if (!o) return null;
+  const who = o.biz_name || o.tenant_name;
+  return o.status === 'active'
+    ? `이 호실에는 계약 중인 임차인(${who})이 있습니다. 먼저 퇴실 처리하거나, 지난 계약이면 "지난 계약"으로 등록하세요`
+    : `이 호실의 다른 계약(${who}, ${o.start_date} ~ ${o.eff_end})과 기간이 겹칩니다`;
 }
 app.post('/api/contracts', (req, res) => {
-  if (!checkUnitFree(req.body.unit_id)) return res.status(400).json({ error: '해당 호실에 이미 진행 중인 계약이 있습니다' });
+  const p = contractProblem(req.body);
+  if (p) return res.status(400).json({ error: p });
   const v = C_FIELDS.map((f) => (C_NUM.includes(f) ? num(req.body[f]) : nn(req.body[f])));
   const info = run(`INSERT INTO contracts (${C_FIELDS.join(',')}) VALUES (${C_FIELDS.map(() => '?').join(',')})`, ...v);
   res.json(get('SELECT * FROM contracts WHERE id=?', info.lastInsertRowid));
 });
 app.put('/api/contracts/:id', (req, res) => {
-  if (!checkUnitFree(req.body.unit_id, Number(req.params.id)))
-    return res.status(400).json({ error: '해당 호실에 이미 진행 중인 계약이 있습니다' });
+  const cur = get('SELECT * FROM contracts WHERE id=?', req.params.id);
+  if (!cur) return res.status(404).json({ error: '계약을 찾을 수 없습니다' });
+  const p = contractProblem(req.body, { exceptId: cur.id, status: cur.status });
+  if (p) return res.status(400).json({ error: p });
   const v = C_FIELDS.map((f) => (C_NUM.includes(f) ? num(req.body[f]) : nn(req.body[f])));
   run(`UPDATE contracts SET ${C_FIELDS.map((f) => `${f}=?`).join(',')} WHERE id=?`, ...v, req.params.id);
   res.json(get('SELECT * FROM contracts WHERE id=?', req.params.id));
@@ -143,6 +176,9 @@ app.delete('/api/contracts/:id', (req, res) => {
 // 계약 연장(갱신): 기존 계약 종료일/금액 수정
 app.post('/api/contracts/:id/renew', (req, res) => {
   const { end_date, deposit, rent, mgmt_fee } = req.body;
+  const cur = get('SELECT * FROM contracts WHERE id=?', req.params.id);
+  if (!cur) return res.status(404).json({ error: '계약을 찾을 수 없습니다' });
+  if (!isDate(end_date) || end_date < cur.start_date) return res.status(400).json({ error: '새 종료일을 확인하세요' });
   run('UPDATE contracts SET end_date=?, deposit=?, rent=?, mgmt_fee=? WHERE id=?', end_date, num(deposit), num(rent), num(mgmt_fee), req.params.id);
   res.json(get('SELECT * FROM contracts WHERE id=?', req.params.id));
 });
@@ -162,17 +198,20 @@ app.get('/api/leases', (req, res) => {
 // 새 임차인 + 계약을 한 번에 (기존 임차인 선택도 가능)
 app.post('/api/leases', (req, res) => {
   const { tenant = {}, contract = {}, tenant_id } = req.body;
-  if (!checkUnitFree(contract.unit_id)) return res.status(400).json({ error: '해당 호실에 이미 진행 중인 계약이 있습니다' });
+  const status = contract.status === 'ended' ? 'ended' : 'active';
+  const p = contractProblem(contract, { status });
+  if (p) return res.status(400).json({ error: p });
+  if (tenant_id && !get('SELECT 1 FROM tenants WHERE id=?', tenant_id)) return res.status(400).json({ error: '임차인을 찾을 수 없습니다' });
   db.exec('BEGIN');
   try {
     let tid = tenant_id;
     if (!tid) {
-      if (!tenant.name) throw new Error('임차인 이름을 입력하세요');
+      if (!String(tenant.name || '').trim()) throw new Error('임차인 이름을 입력하세요');
       tid = run(`INSERT INTO tenants (${T_FIELDS.join(',')}) VALUES (${T_FIELDS.map(() => '?').join(',')})`,
         ...T_FIELDS.map((f) => nn(tenant[f]))).lastInsertRowid;
     }
     const v = C_FIELDS.map((f) => (f === 'tenant_id' ? tid : C_NUM.includes(f) ? num(contract[f]) : nn(contract[f])));
-    const cid = run(`INSERT INTO contracts (${C_FIELDS.join(',')}) VALUES (${C_FIELDS.map(() => '?').join(',')})`, ...v).lastInsertRowid;
+    const cid = run(`INSERT INTO contracts (${C_FIELDS.join(',')}, status) VALUES (${C_FIELDS.map(() => '?').join(',')}, ?)`, ...v, status).lastInsertRowid;
     db.exec('COMMIT');
     res.json({ id: cid, tenant_id: tid });
   } catch (e) {
@@ -183,7 +222,6 @@ app.post('/api/leases', (req, res) => {
 
 // ---------- payments (월별 수납) ----------
 function monthRows(month) {
-  const first = `${month}-01`;
   // 해당 월에 계약기간이 걸쳐 있는 계약 + 이미 기록된 수납
   const rows = all(
     `SELECT c.id contract_id, c.rent, c.mgmt_fee, c.pay_day, c.status, c.start_date, c.end_date,
@@ -192,11 +230,9 @@ function monthRows(month) {
      FROM contracts c JOIN units u ON u.id=c.unit_id JOIN buildings b ON b.id=u.building_id
      JOIN tenants t ON t.id=c.tenant_id
      LEFT JOIN payments p ON p.contract_id=c.id AND p.month=?
-     WHERE (substr(c.start_date,1,7) <= ? AND substr(c.end_date,1,7) >= ? AND
-            (c.status='active' OR p.id IS NOT NULL OR
-             c.id IN (SELECT contract_id FROM moveouts WHERE moveout_date >= ?)))
+     WHERE p.id IS NOT NULL OR ${COVERS}
      ORDER BY b.name, u.name`,
-    month, month, month, first
+    month, month, month
   );
   return rows.map((r) => ({
     ...r,
@@ -228,6 +264,10 @@ app.get('/api/moveouts', (req, res) => {
 app.put('/api/moveouts/:contractId', (req, res) => {
   const cid = req.params.contractId;
   const b = req.body;
+  const c = get('SELECT * FROM contracts WHERE id=?', cid);
+  if (!c) return res.status(404).json({ error: '계약을 찾을 수 없습니다' });
+  if (!isDate(b.moveout_date)) return res.status(400).json({ error: '퇴실일을 입력하세요' });
+  if (b.moveout_date < c.start_date) return res.status(400).json({ error: '퇴실일이 계약 시작일보다 빠릅니다' });
   run(
     `INSERT INTO moveouts (contract_id, moveout_date, checklist, deduction, deduction_detail, refund_amount, refunded_date, memo)
      VALUES (?,?,?,?,?,?,?,?)
@@ -243,7 +283,8 @@ app.put('/api/moveouts/:contractId', (req, res) => {
 app.delete('/api/moveouts/:contractId', (req, res) => {
   // 퇴실 취소 → 계약 다시 진행 중으로 (호실이 비어있을 때만)
   const c = get('SELECT * FROM contracts WHERE id=?', req.params.contractId);
-  if (c && !checkUnitFree(c.unit_id, c.id)) return res.status(400).json({ error: '해당 호실에 이미 새 계약이 있어 취소할 수 없습니다' });
+  if (!c) return res.status(404).json({ error: '계약을 찾을 수 없습니다' });
+  if (overlapProblem(c.unit_id, c.start_date, '9999-12-31', c.id)) return res.status(400).json({ error: '이 호실에 이후 계약이 있어 퇴실을 취소할 수 없습니다' });
   run('DELETE FROM moveouts WHERE contract_id=?', req.params.contractId);
   run(`UPDATE contracts SET status='active' WHERE id=?`, req.params.contractId);
   res.json({ ok: true });
@@ -318,7 +359,6 @@ export function splitVat(rent, vatIncluded) {
 }
 
 function taxRows(month) {
-  const first = `${month}-01`;
   const rows = all(
     `SELECT c.id contract_id, c.rent, c.vat_included, c.status,
       u.name unit_name, b.id building_id, b.name building_name, b.owner_biz_no,
@@ -327,10 +367,9 @@ function taxRows(month) {
      FROM contracts c JOIN units u ON u.id=c.unit_id JOIN buildings b ON b.id=u.building_id
      JOIN tenants t ON t.id=c.tenant_id
      LEFT JOIN tax_invoices i ON i.contract_id=c.id AND i.month=?
-     WHERE i.id IS NOT NULL OR (c.tax_invoice=1 AND substr(c.start_date,1,7) <= ? AND substr(c.end_date,1,7) >= ? AND
-            (c.status='active' OR c.id IN (SELECT contract_id FROM moveouts WHERE moveout_date >= ?)))
+     WHERE i.id IS NOT NULL OR (c.tax_invoice=1 AND ${COVERS})
      ORDER BY b.name, u.name`,
-    month, month, month, first
+    month, month, month
   );
   return rows.map((r) => {
     const calc = splitVat(r.rent, r.vat_included);
@@ -369,6 +408,164 @@ app.post('/api/tax-invoices/bulk', (req, res) => {
   for (const r of rows) upsertInvoice({ ...r, month, issue_date });
   res.json({ ok: true, count: rows.length });
 });
+// ---------- 홈택스 발급목록 엑셀 ----------
+// 사업자번호 + 작성월로 계약을 찾고, 승인번호로 중복을 거른다.
+// 가져온 줄은 연결 여부와 상관없이 모두 hometax_records에 원본으로 보관한다.
+const digitsOnly = (v) => String(v ?? '').replace(/\D/g, '');
+
+function contractIndex() {
+  return all(
+    `SELECT c.id contract_id, c.rent, c.vat_included, c.start_date, c.end_date, c.status,
+       u.name unit_name, b.name building_name, b.owner_biz_no, t.name tenant_name, t.biz_name, t.biz_no
+     FROM contracts c JOIN units u ON u.id=c.unit_id JOIN buildings b ON b.id=u.building_id JOIN tenants t ON t.id=c.tenant_id`
+  ).map((c) => ({ ...c, biz: digitsOnly(c.biz_no), owner: digitsOnly(c.owner_biz_no), ...splitVat(c.rent, c.vat_included) }));
+}
+
+/** 홈택스 한 줄 → 어느 계약의 몇 월 것인지 */
+function matchInvoice(it, contracts) {
+  const month = it.issue_date.slice(0, 7);
+  const r = { month, contract_id: null, status: 'unmatched', warnings: [], candidates: [] };
+  if (it.supply < 0 || /수정/.test(it.kind || '')) r.warnings.push('수정(마이너스) 세금계산서');
+  if (!it.buyer_biz_no) return r;
+
+  let hits = contracts.filter((c) => c.biz && c.biz === it.buyer_biz_no);
+  const narrow = (f) => { const x = hits.filter(f); if (x.length) hits = x; };
+  if (hits.length > 1) narrow((c) => c.start_date.slice(0, 7) <= month && c.end_date.slice(0, 7) >= month);
+  if (hits.length > 1 && it.supplier_biz_no) narrow((c) => c.owner === it.supplier_biz_no);
+  if (hits.length > 1) narrow((c) => c.supply === it.supply);
+  if (hits.length !== 1) return { ...r, status: hits.length ? 'ambiguous' : 'unmatched', candidates: hits.map((c) => c.contract_id) };
+
+  const c = hits[0];
+  if (c.supply !== it.supply || c.vat !== it.vat) r.warnings.push(`계약 금액(공급가액 ${c.supply.toLocaleString()})과 다름`);
+  if (c.start_date.slice(0, 7) > month || c.end_date.slice(0, 7) < month) r.warnings.push('계약기간 밖의 달');
+  const existing = get('SELECT * FROM tax_invoices WHERE contract_id=? AND month=?', c.contract_id, month);
+  let status = 'new';
+  if (existing) status = existing.approval_no && existing.approval_no !== it.approval_no ? 'conflict' : 'update';
+  if (status === 'conflict') r.warnings.push(`이 달에 다른 승인번호(${existing.approval_no})가 이미 있음`);
+  return { ...r, contract_id: c.contract_id, status };
+}
+
+/** 계산서 기록에 연결 (같은 달에 다른 승인번호가 있으면 덮어쓰지 않음) */
+function linkInvoice(r) {
+  const existing = get('SELECT * FROM tax_invoices WHERE contract_id=? AND month=?', r.contract_id, r.month);
+  if (existing?.approval_no && existing.approval_no !== r.approval_no) return false;
+  upsertInvoice({
+    contract_id: r.contract_id, month: r.month, issue_date: r.issue_date,
+    supply_amount: r.supply, vat_amount: r.vat, approval_no: r.approval_no,
+    memo: existing?.memo ?? (r.note || null),
+  });
+  run('UPDATE hometax_records SET contract_id=? WHERE approval_no=?', r.contract_id, r.approval_no);
+  return true;
+}
+
+// 여러 파일을 한 번에 받는다 (과거 자료 일괄 등록)
+app.post('/api/tax-invoices/parse', bankUpload.array('files', 200), (req, res) => {
+  const files = req.files || [];
+  if (!files.length) return res.status(400).json({ error: '파일이 없습니다' });
+  const seen = new Map();
+  const errors = [];
+  for (const f of files) {
+    try {
+      for (const it of parseHometaxFile(f.buffer)) if (!seen.has(it.approval_no)) seen.set(it.approval_no, it);
+    } catch (e) {
+      errors.push(`${fixName(f.originalname)}: ${e.message}`);
+    }
+  }
+  const contracts = contractIndex();
+  const inRecords = db.prepare('SELECT * FROM hometax_records WHERE approval_no=?');
+  const inInvoices = db.prepare('SELECT * FROM tax_invoices WHERE approval_no=?');
+  const rows = [...seen.values()]
+    .sort((a, b) => b.issue_date.localeCompare(a.issue_date))
+    .map((it) => {
+      const rec = inRecords.get(it.approval_no);
+      const inv = inInvoices.get(it.approval_no);
+      if (rec || inv) {
+        return { ...it, month: it.issue_date.slice(0, 7), contract_id: inv?.contract_id ?? rec?.contract_id ?? null, status: 'duplicate', warnings: [], candidates: [] };
+      }
+      return { ...it, ...matchInvoice(it, contracts) };
+    });
+  res.json({ rows, errors, files: files.length, contracts: contracts.map(({ biz, owner, ...c }) => c) });
+});
+
+app.post('/api/tax-invoices/import', (req, res) => {
+  const { rows = [] } = req.body;
+  const inRecords = db.prepare('SELECT 1 FROM hometax_records WHERE approval_no=?');
+  const inInvoices = db.prepare('SELECT contract_id FROM tax_invoices WHERE approval_no=?');
+  let imported = 0, archived = 0;
+  const skipped = [];
+  db.exec('BEGIN');
+  try {
+    for (const r of rows) {
+      if (!r.approval_no || !r.issue_date) continue;
+      const already = inInvoices.get(r.approval_no); // 이미 계산서 기록에 있는 승인번호
+      if (!inRecords.get(r.approval_no)) {
+        run(
+          `INSERT INTO hometax_records (approval_no, issue_date, month, supplier_biz_no, buyer_biz_no, buyer_name, buyer_ceo, buyer_email, supply, vat, total, kind, note, contract_id)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          r.approval_no, r.issue_date, r.issue_date.slice(0, 7), nn(r.supplier_biz_no), nn(r.buyer_biz_no), nn(r.buyer_name),
+          nn(r.buyer_ceo), nn(r.buyer_email), num(r.supply), num(r.vat), num(r.total), nn(r.kind), nn(r.note),
+          already?.contract_id ?? null
+        );
+        archived++;
+      }
+      if (already) continue;
+      if (r.use && r.contract_id && r.month && r.status !== 'duplicate') {
+        if (linkInvoice(r)) imported++;
+        else skipped.push(r.approval_no);
+      }
+    }
+    db.exec('COMMIT');
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
+  res.json({ ok: true, imported, archived, skipped });
+});
+
+// 원본 내역 (월별)
+app.get('/api/hometax-records', (req, res) => {
+  const month = req.query.month;
+  res.json(
+    all(`SELECT h.*, u.name unit_name, b.name building_name, t.name tenant_name, t.biz_name
+      FROM hometax_records h LEFT JOIN contracts c ON c.id=h.contract_id LEFT JOIN units u ON u.id=c.unit_id
+      LEFT JOIN buildings b ON b.id=u.building_id LEFT JOIN tenants t ON t.id=c.tenant_id
+      ${month ? 'WHERE h.month=?' : ''} ORDER BY h.issue_date DESC, h.id DESC`, ...(month ? [month] : []))
+  );
+});
+app.get('/api/hometax-records/summary', (req, res) => {
+  res.json(get(`SELECT COUNT(*) total, SUM(contract_id IS NULL) unlinked, MIN(month) first, MAX(month) last FROM hometax_records`));
+});
+
+// 연결 안 된 원본을 다시 맞춰본다 (임차인 사업자번호를 나중에 넣었을 때)
+app.post('/api/hometax-records/relink', (req, res) => {
+  const contracts = contractIndex();
+  const recs = all('SELECT * FROM hometax_records WHERE contract_id IS NULL');
+  let linked = 0;
+  db.exec('BEGIN');
+  try {
+    for (const rec of recs) {
+      const m = matchInvoice(rec, contracts);
+      if (!m.contract_id || m.status === 'conflict' || m.warnings.some((w) => w.startsWith('수정'))) continue;
+      if (linkInvoice({ ...rec, ...m })) linked++;
+    }
+    db.exec('COMMIT');
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
+  res.json({ ok: true, checked: recs.length, linked });
+});
+
+// 원본 한 줄을 직접 계약에 연결
+app.post('/api/hometax-records/:id/link', (req, res) => {
+  const rec = get('SELECT * FROM hometax_records WHERE id=?', req.params.id);
+  if (!rec) return res.status(404).json({ error: '없음' });
+  const month = req.body.month || rec.month;
+  if (!linkInvoice({ ...rec, contract_id: Number(req.body.contract_id), month }))
+    return res.status(400).json({ error: '그 달에 이미 다른 승인번호의 발행 기록이 있습니다' });
+  res.json({ ok: true });
+});
+
 // 발행한 세금계산서 PDF 첨부 → 서류(분류: 세금계산서)로 저장하고 연결
 app.post('/api/tax-invoices/:id/file', upload.single('file'), (req, res) => {
   const inv = get(
@@ -399,10 +596,11 @@ const norm = (s) =>
 
 function payerCandidates() {
   return all(
-    `SELECT c.id contract_id, c.rent, c.mgmt_fee, c.payer_name, c.status, u.name unit_name, b.name building_name,
-       t.name tenant_name, t.biz_name, t.ceo_name
+    `SELECT c.id contract_id, c.rent, c.mgmt_fee, c.payer_name, c.status, c.start_date, u.name unit_name, b.name building_name,
+       t.name tenant_name, t.biz_name, t.ceo_name,
+       CASE WHEN c.status='active' THEN '9999-12-31' ELSE COALESCE((SELECT moveout_date FROM moveouts m WHERE m.contract_id=c.id), c.end_date) END eff_end
      FROM contracts c JOIN units u ON u.id=c.unit_id JOIN buildings b ON b.id=u.building_id JOIN tenants t ON t.id=c.tenant_id
-     WHERE c.status='active' OR c.id IN (SELECT contract_id FROM moveouts WHERE moveout_date >= date('now','localtime','-6 months'))`
+     ORDER BY c.status, b.name, u.name`
   ).map((c) => ({
     ...c,
     keys: [...String(c.payer_name || '').split(','), c.tenant_name, c.biz_name, c.ceo_name]
@@ -411,22 +609,32 @@ function payerCandidates() {
   }));
 }
 
-app.post('/api/bank/parse', bankUpload.single('file'), (req, res) => {
-  if (!req.file) return res.status(400).json({ error: '파일이 없습니다' });
-  let txs;
-  try {
-    txs = parseBankFile(req.file.buffer);
-  } catch (e) {
-    return res.status(400).json({ error: e.message });
+app.post('/api/bank/parse', bankUpload.array('files', 200), (req, res) => {
+  const files = req.files || [];
+  if (!files.length) return res.status(400).json({ error: '파일이 없습니다' });
+  const seen = new Map();
+  const errors = [];
+  for (const f of files) {
+    try {
+      for (const t of parseBankFile(f.buffer)) if (!seen.has(t.hash)) seen.set(t.hash, t);
+    } catch (e) {
+      errors.push(`${fixName(f.originalname)}: ${e.message}`);
+    }
   }
+  if (!seen.size && errors.length) return res.status(400).json({ error: errors.join('\n') });
+  const txs = [...seen.values()].sort((a, b) => b.tx_date.localeCompare(a.tx_date));
   const cands = payerCandidates();
   const exists = db.prepare('SELECT 1 FROM bank_transactions WHERE hash=?');
   const payQ = db.prepare('SELECT amount_due, amount_paid FROM payments WHERE contract_id=? AND month=?');
   const out = txs.map((t) => {
     const d = norm(t.description);
-    const hits = cands.filter((c) => c.keys.some((k) => d.includes(k)));
-    let match = hits.length === 1 ? hits[0] : hits.find((c) => c.rent + c.mgmt_fee === t.amount) || null;
     const month = t.tx_date.slice(0, 7);
+    let hits = cands.filter((c) => c.keys.some((k) => d.includes(k)));
+    // 같은 사람이 계약을 여러 번 했으면: 입금한 달에 계약 중이던 것 → 금액이 맞는 것 순으로 좁힘
+    const narrow = (f) => { const x = hits.filter(f); if (x.length) hits = x; };
+    if (hits.length > 1) narrow((c) => c.start_date.slice(0, 7) <= month && c.eff_end.slice(0, 7) >= month);
+    if (hits.length > 1) narrow((c) => c.rent + c.mgmt_fee === t.amount);
+    const match = hits.length === 1 ? hits[0] : null;
     const p = match && payQ.get(match.contract_id, month);
     return {
       ...t,
@@ -439,6 +647,8 @@ app.post('/api/bank/parse', bankUpload.single('file'), (req, res) => {
   });
   res.json({
     rows: out,
+    errors,
+    files: files.length,
     contracts: cands.map(({ keys, ...c }) => c),
   });
 });
@@ -498,35 +708,83 @@ app.delete('/api/bank/transactions/:id', (req, res) => {
 });
 
 // ---------- dashboard ----------
-app.get('/api/dashboard', (req, res) => {
-  const month = thisMonth();
-  const units = get('SELECT COUNT(*) n FROM units').n;
-  const occupied = get(`SELECT COUNT(DISTINCT unit_id) n FROM contracts WHERE status='active'`).n;
+const pad2 = (n) => String(n).padStart(2, '0');
+const shiftMonth = (ym, n) => { const [y, m] = ym.split('-').map(Number); const d = new Date(y, m - 1 + n, 1); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`; };
+const label = (r) => r.biz_name || r.tenant_name;
+const names = (list) => list.slice(0, 3).map(label).join(', ') + (list.length > 3 ? ` 외 ${list.length - 3}` : '');
+
+/** 오늘 기준 할 일 계산 (월세 연체·예정, 말일 세금계산서, 지난달 남은 일) */
+function computeTodos() {
+  const t = today();
+  const month = t.slice(0, 7);
+  const day = Number(t.slice(8));
+  const [Y, M] = month.split('-').map(Number);
+  const eom = new Date(Y, M, 0).getDate();
+  const toEom = eom - day;
+  const prev = shiftMonth(month, -1);
+  const pm = Number(prev.slice(5));
+  const owe = (r) => Math.max(0, r.amount_due - r.amount_paid);
+  const dueDay = (r) => Math.min(r.pay_day || 1, eom);
+
   const rows = monthRows(month);
-  const exp = {
-    due: rows.reduce((s, r) => s + r.amount_due, 0),
-    paid: rows.reduce((s, r) => s + r.amount_paid, 0),
-  };
-  const deposits = get(`SELECT COALESCE(SUM(deposit),0) s FROM contracts WHERE status='active'`).s;
-  const expiring = all(`${CONTRACT_SELECT} WHERE c.status='active' AND julianday(c.end_date) - julianday('now','localtime') <= 60 ORDER BY c.end_date`);
-  const unpaid = rows
-    .filter((r) => r.amount_paid < r.amount_due)
-    .map((r) => ({ ...r, due: r.amount_due, paid: r.amount_paid }))
-    .sort((a, b) => a.pay_day - b.pay_day);
-  const vacant = all(`SELECT u.id, u.name unit_name, b.name building_name FROM units u JOIN buildings b ON b.id=u.building_id
-    WHERE u.id NOT IN (SELECT unit_id FROM contracts WHERE status='active') ORDER BY b.name, u.name`);
-  const pendingRefunds = all(`SELECT m.*, u.name unit_name, b.name building_name, t.name tenant_name
+  const overdue = rows.filter((r) => owe(r) > 0 && dueDay(r) <= day).map((r) => ({ ...r, month }));
+  const upcoming = rows.filter((r) => owe(r) > 0 && dueDay(r) > day && dueDay(r) - day <= 5);
+  // 장부를 쓰기 시작한 달보다 이전이면 지난달 남은 일은 보지 않음
+  const trackPrev = prev >= (getSetting('track_from') || month);
+  const prevUnpaid = trackPrev ? monthRows(prev).filter((r) => owe(r) > 0).map((r) => ({ ...r, month: prev })) : [];
+  const taxThis = taxRows(month).filter((r) => !r.issued);
+  const taxPrev = trackPrev ? taxRows(prev).filter((r) => !r.issued) : [];
+  const taxWindow = toEom <= 5; // 말일 5일 전부터
+
+  const sum = (list) => list.reduce((s, r) => s + owe(r), 0);
+  const todos = [];
+  if (prevUnpaid.length) todos.push({ tone: 'neg', to: `/payments?month=${prev}`, title: `${pm}월 월세 미납 ${prevUnpaid.length}건`, desc: names(prevUnpaid), amount: sum(prevUnpaid) });
+  if (overdue.length) todos.push({ tone: 'neg', to: '/payments', title: `${M}월 월세 미납 ${overdue.length}건`, desc: names(overdue), amount: sum(overdue) });
+  if (taxPrev.length) todos.push({ tone: 'neg', to: `/tax-invoices?month=${prev}`, title: `${pm}월 세금계산서 ${taxPrev.length}건 미발행`, desc: '지난달 말일까지였어요' });
+  if (taxWindow && taxThis.length) {
+    todos.push({ tone: toEom <= 1 ? 'neg' : 'warn', to: '/tax-invoices', title: `${M}월 세금계산서 ${taxThis.length}건 발행`, desc: `말일(${M}/${eom})까지`, right: toEom === 0 ? '오늘' : `D-${toEom}` });
+  }
+  if (upcoming.length) {
+    todos.push({ tone: 'plan', to: '/payments', title: `곧 받을 월세 ${upcoming.length}건`, desc: upcoming.slice(0, 3).map((r) => `${label(r)} ${dueDay(r)}일`).join(', '), amount: sum(upcoming) });
+  }
+  const expiring = all(`${CONTRACT_SELECT} WHERE c.status='active' AND julianday(c.end_date) - julianday(app_today()) <= 60 ORDER BY c.end_date`);
+  const soon = expiring.filter((c) => c.days_left <= 30);
+  if (soon.length) todos.push({ tone: 'warn', to: '/tenants', title: `계약 만료 ${soon.filter((c) => c.days_left >= 0).length ? '임박' : '지남'} ${soon.length}건`, desc: names(soon), right: '연장 또는 퇴실' });
+  const pendingRefunds = all(`SELECT m.*, u.name unit_name, b.name building_name, t.name tenant_name, t.biz_name
     FROM moveouts m JOIN contracts c ON c.id=m.contract_id JOIN units u ON u.id=c.unit_id JOIN buildings b ON b.id=u.building_id
     JOIN tenants t ON t.id=c.tenant_id WHERE m.refunded_date IS NULL ORDER BY m.moveout_date`);
-  const taxPending = taxRows(month).filter((r) => !r.issued).length;
-  res.json({ month, units, occupied, due: exp.due, paid: exp.paid, deposits, expiring, unpaid, vacant, pendingRefunds, taxPending });
+  const dueRefunds = pendingRefunds.filter((x) => x.moveout_date <= t);
+  if (dueRefunds.length) todos.push({ tone: 'warn', to: '/moveouts', title: `보증금 반환 ${dueRefunds.length}건`, desc: names(dueRefunds), amount: dueRefunds.reduce((s, x) => s + x.refund_amount, 0) });
+
+  return {
+    today: t, month, eom, toEom, rows, todos, expiring, pendingRefunds,
+    unpaid: [...prevUnpaid, ...overdue].map((r) => ({ ...r, due: r.amount_due, paid: r.amount_paid })),
+    upcoming, taxPending: taxThis.length, taxPrevPending: taxPrev.length, taxWindow,
+    badges: { unpaid: prevUnpaid.length + overdue.length, tax: taxPrev.length + (taxWindow ? taxThis.length : 0) },
+  };
+}
+
+app.get('/api/dashboard', (req, res) => {
+  const x = computeTodos();
+  const units = get('SELECT COUNT(*) n FROM units').n;
+  const occupied = get(`SELECT COUNT(DISTINCT unit_id) n FROM contracts WHERE status='active' AND start_date <= app_today()`).n;
+  const deposits = get(`SELECT COALESCE(SUM(deposit),0) s FROM contracts WHERE status='active'`).s;
+  const vacant = all(`SELECT u.id, u.name unit_name, b.name building_name FROM units u JOIN buildings b ON b.id=u.building_id
+    WHERE u.id NOT IN (SELECT unit_id FROM contracts WHERE status='active' AND start_date <= app_today()) ORDER BY b.name, u.name`);
+  res.json({
+    ...x, rows: undefined,
+    units, occupied, deposits, vacant,
+    due: x.rows.reduce((s, r) => s + r.amount_due, 0),
+    paid: x.rows.reduce((s, r) => s + r.amount_paid, 0),
+  });
 });
 
 // ---------- error / static ----------
 app.use('/api', (err, req, res, next) => {
-  console.error(err);
   const msg = String(err.message || err);
+  // 연결된 자료가 있어 삭제가 막힌 경우는 정상 동작이므로 오류로 기록하지 않음
   if (msg.includes('FOREIGN KEY')) return res.status(400).json({ error: '연결된 계약이 있어 삭제할 수 없습니다. 먼저 계약을 정리하세요.' });
+  console.error(err);
   res.status(500).json({ error: msg });
 });
 

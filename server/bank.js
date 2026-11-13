@@ -9,16 +9,16 @@ const WITHDRAW_H = /(출금|찾으신|지급)/;
 const BALANCE_H = /잔액/;
 const SKIP_H = /(거래점|취급점|처리점|시간|구분|번호|no\.?$|순번|메모$|^$)/i;
 
-const clean = (v) => String(v ?? '').replace(/\s+/g, '');
+export const clean = (v) => String(v ?? '').replace(/\s+/g, '');
 
-function toNumber(v) {
+export function toNumber(v) {
   if (typeof v === 'number') return v;
   const s = String(v ?? '').replace(/[,원\s]/g, '');
   const n = Number(s);
   return Number.isFinite(n) ? n : 0;
 }
 
-function toDate(v) {
+export function toDate(v) {
   if (v instanceof Date && !isNaN(v)) {
     return `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, '0')}-${String(v.getDate()).padStart(2, '0')}`;
   }
@@ -34,7 +34,7 @@ function toDate(v) {
   return null;
 }
 
-function readWorkbook(buffer) {
+export function readWorkbook(buffer) {
   const isZip = buffer[0] === 0x50 && buffer[1] === 0x4b; // .xlsx
   const isOle = buffer[0] === 0xd0 && buffer[1] === 0xcf; // 구형 .xls
   if (isZip || isOle) return XLSX.read(buffer, { type: 'buffer', cellDates: true, codepage: 949 });

@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { api, won } from '../api.js';
-import { Modal, Badge } from '../ui.jsx';
+import { Modal, Badge, MonthInput } from '../ui.jsx';
 
 export default function BankImport({ onClose, onDone }) {
   const fileRef = useRef();
@@ -10,10 +10,11 @@ export default function BankImport({ onClose, onDone }) {
   const [busy, setBusy] = useState(false);
   const [filter, setFilter] = useState('all');
 
-  async function parse(file) {
-    if (!file) return;
+  async function parse(fileList) {
+    const files = [...(fileList || [])];
+    if (!files.length) return;
     const fd = new FormData();
-    fd.append('file', file);
+    files.forEach((f) => fd.append('files', f));
     setBusy(true);
     try {
       const d = await api.post('/bank/parse', fd);
@@ -43,32 +44,37 @@ export default function BankImport({ onClose, onDone }) {
   const selCount = rows.filter((r) => r.use && r.contract_id && !r.duplicate).length;
 
   return (
-    <Modal title="은행 입금내역 가져오기" onClose={onClose} wide>
+    <Modal title="은행 입금내역 가져오기" onClose={onClose} xl>
       {!data ? (
         <>
           <ol className="steps">
             <li>인터넷뱅킹에서 <b>거래내역조회</b> → 기간 선택 → <b>엑셀 저장</b></li>
-            <li>저장한 파일을 아래에 올리면 입금자명과 금액으로 어느 호실 월세인지 자동으로 찾아요</li>
-            <li>확인하고 "수납 처리"를 누르면 월세 수납에 기록됩니다. 같은 거래는 두 번 들어가지 않아요.</li>
+            <li>저장한 파일을 올리면 입금자명과 금액으로 어느 호실 월세인지 자동으로 찾아요. <b>지난 자료 여러 개도 한꺼번에</b> 올려도 돼요</li>
+            <li>확인하고 "수납 처리"를 누르면 월세 수납에 기록됩니다. 같은 거래는 두 번 들어가지 않아요</li>
           </ol>
-          <div
-            className="uploader"
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={(e) => { e.preventDefault(); parse(e.dataTransfer.files[0]); }}
-          >
+          <label className="field" style={{ marginBottom: 12, maxWidth: 240 }}>
+            <span className="field-label">은행</span>
             <select value={bank} onChange={(e) => setBank(e.target.value)}>
-              <option value="">은행 (선택)</option>
+              <option value="">선택 안 함</option>
               {['농협', '신한', '국민', '우리', '하나', '기업', '기타'].map((b) => <option key={b}>{b}</option>)}
             </select>
-            <input ref={fileRef} type="file" accept=".xls,.xlsx,.csv" hidden onChange={(e) => parse(e.target.files[0])} />
-            <button className="btn primary" disabled={busy} onClick={() => fileRef.current.click()}>{busy ? '읽는 중…' : '엑셀 파일 선택'}</button>
-            <span className="muted small">파일을 여기로 끌어다 놓아도 됩니다</span>
+          </label>
+          <div
+            className={'dropzone' + (busy ? ' drag' : '')}
+            onClick={() => fileRef.current.click()}
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => { e.preventDefault(); parse(e.dataTransfer.files); }}
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M12 16V4M7 9l5-5 5 5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3" /></svg>
+            <span><b>{busy ? '읽는 중…' : '거래내역 엑셀을 끌어다 놓거나 눌러서 선택'}</b><small>여러 파일 한 번에 가능 · .xls, .xlsx, .csv</small></span>
+            <input ref={fileRef} type="file" multiple accept=".xls,.xlsx,.csv" hidden onChange={(e) => { parse(e.target.files); e.target.value = ''; }} />
           </div>
         </>
       ) : (
         <>
+          {data.errors?.length > 0 && <div className="callout warn">{data.errors.map((e) => <div key={e}>{e}</div>)}</div>}
           <div className="actions" style={{ marginBottom: 14, justifyContent: 'space-between' }}>
-            <span>입금 {rows.length}건 중 <b>{matched}건</b>을 자동으로 찾았어요</span>
+            <span>파일 {data.files}개 · 입금 {rows.length}건 중 <b>{matched}건</b>을 자동으로 찾았어요</span>
             <div className="seg">
               {[['all', '전체'], ['matched', '연결됨'], ['unmatched', '못 찾음']].map(([v, l]) => (
                 <button key={v} className={filter === v ? 'on' : ''} onClick={() => setFilter(v)}>{l}</button>
@@ -111,7 +117,7 @@ export default function BankImport({ onClose, onDone }) {
                         <div className="hint-warn">이 달은 이미 완납으로 기록돼 있어요 (중복 주의)</div>
                       )}
                     </td>
-                    <td><input type="month" value={r.month} disabled={r.duplicate} onChange={(e) => upd(i, { month: e.target.value })} /></td>
+                    <td>{r.duplicate ? <span className="muted nowrap">{r.month.replace('-', '.')}</span> : <MonthInput value={r.month} onChange={(x) => upd(i, { month: x })} />}</td>
                   </tr>
                 ))}
               </tbody>
