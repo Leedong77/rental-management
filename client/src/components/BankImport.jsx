@@ -49,7 +49,7 @@ export default function BankImport({ onClose, onDone }) {
           <ol className="steps">
             <li>인터넷뱅킹에서 <b>거래내역조회</b> → 기간 선택 → <b>엑셀 저장</b></li>
             <li>저장한 파일을 아래에 올리면 입금자명과 금액으로 어느 호실 월세인지 자동으로 찾아요</li>
-            <li>확인 후 "수납 처리"를 누르면 월별 수납에 기록됩니다 (같은 거래는 두 번 들어가지 않아요)</li>
+            <li>확인하고 "수납 처리"를 누르면 월세 수납에 기록됩니다. 같은 거래는 두 번 들어가지 않아요.</li>
           </ol>
           <div
             className="uploader"
@@ -62,13 +62,13 @@ export default function BankImport({ onClose, onDone }) {
             </select>
             <input ref={fileRef} type="file" accept=".xls,.xlsx,.csv" hidden onChange={(e) => parse(e.target.files[0])} />
             <button className="btn primary" disabled={busy} onClick={() => fileRef.current.click()}>{busy ? '읽는 중…' : '엑셀 파일 선택'}</button>
-            <span className="muted small">또는 파일을 여기로 끌어다 놓기</span>
+            <span className="muted small">파일을 여기로 끌어다 놓아도 됩니다</span>
           </div>
         </>
       ) : (
         <>
-          <div className="actions" style={{ marginBottom: 10 }}>
-            <span>입금 {rows.length}건 중 <b>{matched}건 자동 연결</b></span>
+          <div className="actions" style={{ marginBottom: 14, justifyContent: 'space-between' }}>
+            <span>입금 {rows.length}건 중 <b>{matched}건</b>을 자동으로 찾았어요</span>
             <div className="seg">
               {[['all', '전체'], ['matched', '연결됨'], ['unmatched', '못 찾음']].map(([v, l]) => (
                 <button key={v} className={filter === v ? 'on' : ''} onClick={() => setFilter(v)}>{l}</button>
@@ -105,10 +105,10 @@ export default function BankImport({ onClose, onDone }) {
                         ))}
                       </select>
                       {r.contract_id && cmap[r.contract_id] && r.amount !== cmap[r.contract_id].rent + cmap[r.contract_id].mgmt_fee && (
-                        <div className="small" style={{ color: 'var(--amber)' }}>청구액 {won(cmap[r.contract_id].rent + cmap[r.contract_id].mgmt_fee)}과 다름</div>
+                        <div className="hint-warn">청구액 {won(cmap[r.contract_id].rent + cmap[r.contract_id].mgmt_fee)}과 다름</div>
                       )}
                       {r.already_paid && !r.duplicate && (
-                        <div className="small" style={{ color: 'var(--amber)' }}>이 달은 이미 완납으로 기록돼 있어요 (중복 주의)</div>
+                        <div className="hint-warn">이 달은 이미 완납으로 기록돼 있어요 (중복 주의)</div>
                       )}
                     </td>
                     <td><input type="month" value={r.month} disabled={r.duplicate} onChange={(e) => upd(i, { month: e.target.value })} /></td>

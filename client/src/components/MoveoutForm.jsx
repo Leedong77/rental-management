@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { api, won, todayStr } from '../api.js';
-import { MoneyInput } from '../ui.jsx';
+import { MoneyInput, FormActions } from '../ui.jsx';
 
 export const CHECKLIST = [
   ['keys', '열쇠·카드키·도어락 비밀번호 회수'],
@@ -39,20 +39,20 @@ export default function MoveoutForm({ contract, existing, onSaved, onCancel }) {
   return (
     <form className="form" onSubmit={save}>
       <div className="form-grid">
-        <label>
-          <span>퇴실일<b className="req">*</b></span>
+        <label className="field">
+          <span className="field-label">퇴실일<b className="req">*</b></span>
           <input type="date" required value={v.moveout_date} onChange={(e) => set('moveout_date', e.target.value)} />
         </label>
-        <label>
-          <span>보증금</span>
+        <label className="field">
+          <span className="field-label">보증금</span>
           <input disabled value={won(contract.deposit)} />
         </label>
+        <div className="form-section full">체크리스트<span>{done} / {CHECKLIST.length}</span></div>
       </div>
 
       <div className="checklist">
-        <div className="checklist-head">퇴실 체크리스트 <span className="muted small">{done}/{CHECKLIST.length}</span></div>
         {CHECKLIST.map(([k, label]) => (
-          <label key={k} className="check">
+          <label key={k} className={'check' + (v.checklist[k] ? ' done' : '')}>
             <input
               type="checkbox"
               checked={!!v.checklist[k]}
@@ -64,32 +64,30 @@ export default function MoveoutForm({ contract, existing, onSaved, onCancel }) {
       </div>
 
       <div className="form-grid">
-        <label>
-          <span>공제액 (미납·수리비 등)</span>
+        <div className="form-section full">보증금 정산</div>
+        <label className="field">
+          <span className="field-label">공제액 (미납·수리비 등)</span>
           <MoneyInput value={v.deduction} onChange={(x) => set('deduction', x)} />
         </label>
-        <label>
-          <span>반환할 보증금</span>
-          <input disabled value={won(refund)} className={refund < 0 ? 'danger' : ''} />
+        <label className="field">
+          <span className="field-label">돌려줄 보증금</span>
+          <input disabled value={won(refund)} className={refund < 0 ? 'neg' : ''} />
         </label>
-        <label className="full">
-          <span>공제 내역</span>
+        <label className="field full">
+          <span className="field-label">공제 내역</span>
           <textarea rows={2} value={v.deduction_detail} placeholder="예: 3월 월세 미납 50만원, 도배 20만원" onChange={(e) => set('deduction_detail', e.target.value)} />
         </label>
-        <label>
-          <span>보증금 반환일</span>
+        <label className="field">
+          <span className="field-label">보증금 반환일</span>
           <input type="date" value={v.refunded_date} onChange={(e) => set('refunded_date', e.target.value)} />
-          <small className="muted">반환 완료 시 입력</small>
+          <small className="field-hint">돌려준 뒤에 입력하세요</small>
         </label>
-        <label className="full">
-          <span>메모</span>
+        <label className="field full">
+          <span className="field-label">메모</span>
           <textarea rows={2} value={v.memo} onChange={(e) => set('memo', e.target.value)} />
         </label>
       </div>
-      <div className="form-actions">
-        {onCancel && <button type="button" className="btn ghost" onClick={onCancel}>취소</button>}
-        <button className="btn primary">{existing ? '저장' : '퇴실 처리'}</button>
-      </div>
+      <FormActions onCancel={onCancel} submitLabel={existing ? '저장' : '퇴실 처리'} />
     </form>
   );
 }

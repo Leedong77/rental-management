@@ -68,7 +68,8 @@ app.use('/api/buildings', crud('buildings', [
 app.get('/api/units', (req, res) => {
   res.json(
     all(`SELECT u.*, b.name building_name,
-      c.id contract_id, c.end_date, c.rent, c.deposit, t.name tenant_name
+      c.id contract_id, c.end_date, c.rent, c.deposit, t.name tenant_name, t.biz_name,
+      CAST(julianday(c.end_date) - julianday('now','localtime') AS INTEGER) days_left
       FROM units u JOIN buildings b ON b.id=u.building_id
       LEFT JOIN contracts c ON c.unit_id=u.id AND c.status='active'
       LEFT JOIN tenants t ON t.id=c.tenant_id
@@ -93,7 +94,7 @@ app.use('/api/tenants', crud('tenants', [
 
 // ---------- contracts ----------
 const CONTRACT_SELECT = `SELECT c.*, u.name unit_name, b.name building_name, b.id building_id,
-  t.name tenant_name, t.phone tenant_phone,
+  t.name tenant_name, t.phone tenant_phone, t.biz_name, t.biz_no, t.email, t.tenant_type,
   CAST(julianday(c.end_date) - julianday('now','localtime') AS INTEGER) days_left
   FROM contracts c JOIN units u ON u.id=c.unit_id JOIN buildings b ON b.id=u.building_id
   JOIN tenants t ON t.id=c.tenant_id`;
@@ -110,6 +111,10 @@ app.get('/api/contracts/:id', (req, res) => {
   c.moveout = get('SELECT * FROM moveouts WHERE contract_id=?', c.id) || null;
   c.documents = all('SELECT * FROM documents WHERE contract_id=? ORDER BY uploaded_at DESC', c.id);
   c.tax_invoices = all('SELECT * FROM tax_invoices WHERE contract_id=? ORDER BY month DESC', c.id);
+  c.tenant = get('SELECT * FROM tenants WHERE id=?', c.tenant_id);
+  c.history = all(`SELECT c2.id, c2.start_date, c2.end_date, c2.status, u.name unit_name, b.name building_name
+    FROM contracts c2 JOIN units u ON u.id=c2.unit_id JOIN buildings b ON b.id=u.building_id
+    WHERE c2.tenant_id=? AND c2.id<>? ORDER BY c2.start_date DESC`, c.tenant_id, c.id);
   res.json(c);
 });
 const C_FIELDS = ['unit_id', 'tenant_id', 'start_date', 'end_date', 'deposit', 'rent', 'mgmt_fee', 'pay_day', 'memo',
@@ -142,13 +147,47 @@ app.post('/api/contracts/:id/renew', (req, res) => {
   res.json(get('SELECT * FROM contracts WHERE id=?', req.params.id));
 });
 
+// ---------- leases (임차인 + 계약 묶음) ----------
+const T_FIELDS = ['name', 'phone', 'birth', 'emergency_contact', 'memo',
+  'tenant_type', 'biz_name', 'biz_no', 'ceo_name', 'email', 'biz_address', 'biz_type', 'biz_item'];
+
+app.get('/api/leases', (req, res) => {
+  const contracts = all(`${CONTRACT_SELECT} ORDER BY c.status, b.name, u.name`);
+  // 계약이 하나도 없는 임차인
+  const loose = all(`SELECT t.id tenant_id, t.name tenant_name, t.phone tenant_phone, t.biz_name, t.biz_no, t.email, t.tenant_type
+    FROM tenants t WHERE NOT EXISTS (SELECT 1 FROM contracts c WHERE c.tenant_id=t.id) ORDER BY t.name`);
+  res.json({ contracts, loose });
+});
+
+// 새 임차인 + 계약을 한 번에 (기존 임차인 선택도 가능)
+app.post('/api/leases', (req, res) => {
+  const { tenant = {}, contract = {}, tenant_id } = req.body;
+  if (!checkUnitFree(contract.unit_id)) return res.status(400).json({ error: '해당 호실에 이미 진행 중인 계약이 있습니다' });
+  db.exec('BEGIN');
+  try {
+    let tid = tenant_id;
+    if (!tid) {
+      if (!tenant.name) throw new Error('임차인 이름을 입력하세요');
+      tid = run(`INSERT INTO tenants (${T_FIELDS.join(',')}) VALUES (${T_FIELDS.map(() => '?').join(',')})`,
+        ...T_FIELDS.map((f) => nn(tenant[f]))).lastInsertRowid;
+    }
+    const v = C_FIELDS.map((f) => (f === 'tenant_id' ? tid : C_NUM.includes(f) ? num(contract[f]) : nn(contract[f])));
+    const cid = run(`INSERT INTO contracts (${C_FIELDS.join(',')}) VALUES (${C_FIELDS.map(() => '?').join(',')})`, ...v).lastInsertRowid;
+    db.exec('COMMIT');
+    res.json({ id: cid, tenant_id: tid });
+  } catch (e) {
+    db.exec('ROLLBACK');
+    res.status(400).json({ error: e.message });
+  }
+});
+
 // ---------- payments (월별 수납) ----------
 function monthRows(month) {
   const first = `${month}-01`;
   // 해당 월에 계약기간이 걸쳐 있는 계약 + 이미 기록된 수납
   const rows = all(
     `SELECT c.id contract_id, c.rent, c.mgmt_fee, c.pay_day, c.status, c.start_date, c.end_date,
-      u.name unit_name, b.name building_name, t.name tenant_name, t.phone tenant_phone,
+      u.name unit_name, b.name building_name, t.name tenant_name, t.phone tenant_phone, t.biz_name,
       p.id payment_id, p.amount_due, p.amount_paid, p.paid_date, p.memo
      FROM contracts c JOIN units u ON u.id=c.unit_id JOIN buildings b ON b.id=u.building_id
      JOIN tenants t ON t.id=c.tenant_id

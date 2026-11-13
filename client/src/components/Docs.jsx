@@ -37,10 +37,10 @@ export function Uploader({ link = {}, onDone, compact }) {
       </select>
       <input placeholder="제목 (비우면 파일명)" value={title} onChange={(e) => setTitle(e.target.value)} />
       <input ref={ref} type="file" multiple hidden onChange={(e) => send(e.target.files)} />
-      <button className="btn primary" disabled={busy} onClick={() => ref.current.click()}>
-        {busy ? '업로드 중…' : '파일 선택'}
+      <button className="btn" disabled={busy} onClick={() => ref.current.click()}>
+        {busy ? '올리는 중…' : '파일 올리기'}
       </button>
-      <span className="muted small">또는 여기로 파일을 끌어다 놓기</span>
+      <span className="muted small">파일을 여기로 끌어다 놓아도 됩니다</span>
     </div>
   );
 }
@@ -60,18 +60,18 @@ export function DocList({ docs, onChange, showLinks }) {
       <tbody>
         {docs.map((d) => (
           <tr key={d.id}>
-            <td><span className="badge">{d.category || '기타'}</span></td>
+            <td><span className="tag">{d.category || '기타'}</span></td>
             <td>
-              <a href={`/api/documents/${d.id}/download?inline=1`} target="_blank" rel="noreferrer">{d.title}</a>
-              {d.title !== d.original_name && <div className="muted small">{d.original_name}</div>}
+              <a className="strong" href={`/api/documents/${d.id}/download?inline=1`} target="_blank" rel="noreferrer">{d.title}</a>
+              {d.title !== d.original_name && <span className="sub">{d.original_name}</span>}
             </td>
             {showLinks && (
-              <td className="small">{[d.building_name, d.unit_name, d.tenant_name].filter(Boolean).join(' · ') || '-'}</td>
+              <td className="nowrap">{[d.building_name && `${d.building_name} ${d.unit_name || ''}`, d.tenant_name].filter(Boolean).join(' · ') || <span className="muted">-</span>}</td>
             )}
-            <td className="small">{fileSize(d.size)}</td>
-            <td className="small">{d.uploaded_at?.slice(0, 10)}</td>
-            <td className="r nowrap">
-              <a className="btn sm" href={`/api/documents/${d.id}/download`}>다운로드</a>
+            <td className="muted nowrap">{fileSize(d.size)}</td>
+            <td className="muted nowrap">{d.uploaded_at?.slice(0, 10).replaceAll('-', '.')}</td>
+            <td className="row-actions">
+              <a className="btn sm" href={`/api/documents/${d.id}/download`}>다운로드</a>{' '}
               <button className="btn sm ghost danger" onClick={() => remove(d)}>삭제</button>
             </td>
           </tr>

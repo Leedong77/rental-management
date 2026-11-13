@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useFetch, PageHead, Modal, Form, Empty, Badge, dday } from '../ui.jsx';
-import { api, man } from '../api.js';
+import { useFetch, PageHead, Section, Modal, Form, Empty, Badge, Won, dday } from '../ui.jsx';
+import { api } from '../api.js';
 
 const B_FIELDS = [
   { name: 'name', label: '건물명', required: true },
@@ -53,61 +53,68 @@ export default function Buildings() {
   }
 
   if (!buildings || !units) return null;
+  const occupied = units.filter((u) => u.contract_id).length;
   return (
-    <>
-      <PageHead title="건물·호실">
-        <button className="btn" onClick={() => setModal({ kind: 'building' })}>+ 건물 추가</button>
-        <button className="btn primary" disabled={!buildings.length} onClick={() => setModal({ kind: 'unit' })}>+ 호실 추가</button>
+    <div className="page">
+      <PageHead title="건물·호실" sub={`${buildings.length}개 건물 · ${units.length}실 중 ${occupied}실 입주`}>
+        <button className="btn" onClick={() => setModal({ kind: 'building' })}>건물 추가</button>
+        <button className="btn primary" disabled={!buildings.length} onClick={() => setModal({ kind: 'unit' })}>호실 추가</button>
       </PageHead>
 
-      {buildings.length === 0 && <Empty>먼저 건물을 추가하세요</Empty>}
+      {buildings.length === 0 && <Empty>건물을 먼저 추가하세요</Empty>}
 
       {buildings.map((b) => {
         const us = units.filter((u) => u.building_id === b.id);
         return (
-          <section className="card" key={b.id}>
-            <div className="card-head">
-              <div>
-                <h2>{b.name} <span className="muted small">입주 {b.occupied}/{b.unit_count}</span></h2>
-                <div className="muted small">
-                  {[b.address, b.bank_name && `${b.bank_name} ${b.bank_account || ''}`, b.owner_biz_name && `공급자 ${b.owner_biz_name}`]
-                    .filter(Boolean).join(' · ')}
-                  {!b.owner_biz_no && <span className="danger"> · 공급자 사업자번호 없음</span>}
-                </div>
-              </div>
-              <div className="actions">
-                <button className="btn sm" onClick={() => setModal({ kind: 'unit', item: { building_id: b.id } })}>+ 호실</button>
-                <button className="btn sm ghost" onClick={() => setModal({ kind: 'building', item: b })}>수정</button>
-                <button className="btn sm ghost danger" onClick={() => remove('building', b)}>삭제</button>
-              </div>
+          <Section
+            key={b.id}
+            title={b.name}
+            count={`${b.occupied} / ${b.unit_count}실`}
+            actions={
+              <>
+                <button className="link-btn" onClick={() => setModal({ kind: 'unit', item: { building_id: b.id } })}>호실 추가</button>
+                <button className="link-btn" onClick={() => setModal({ kind: 'building', item: b })}>건물 정보</button>
+                <button className="link-btn danger" onClick={() => remove('building', b)}>삭제</button>
+              </>
+            }
+          >
+            <div className="building-meta">
+              {b.address && <span>{b.address}</span>}
+              {b.bank_name && <span>{b.bank_name} {b.bank_account}</span>}
+              {b.owner_biz_name && <span>공급자 {b.owner_biz_name}</span>}
+              {!b.owner_biz_no && <span className="warn-text">공급자 사업자번호를 넣어야 세금계산서 정보가 완성됩니다</span>}
             </div>
             {us.length === 0 ? (
               <Empty>호실이 없습니다</Empty>
             ) : (
-              <table>
-                <thead>
-                  <tr><th>호실</th><th>층</th><th>면적</th><th>상태</th><th>임차인</th><th>보증금/월세</th><th>만료</th><th></th></tr>
-                </thead>
-                <tbody>
-                  {us.map((u) => (
-                    <tr key={u.id}>
-                      <td><b>{u.name}</b>{u.memo && <div className="muted small">{u.memo}</div>}</td>
-                      <td>{u.floor}</td>
-                      <td>{u.area}</td>
-                      <td>{u.contract_id ? <Badge tone="green">입주</Badge> : <Badge>공실</Badge>}</td>
-                      <td>{u.contract_id ? <Link to={`/contracts/${u.contract_id}`}>{u.tenant_name}</Link> : '-'}</td>
-                      <td>{u.contract_id ? `${man(u.deposit)} / ${man(u.rent)}` : '-'}</td>
-                      <td>{u.contract_id ? <>{u.end_date} {dday(Math.round((new Date(u.end_date) - new Date()) / 86400000))}</> : '-'}</td>
-                      <td className="r nowrap">
-                        <button className="btn sm ghost" onClick={() => setModal({ kind: 'unit', item: u })}>수정</button>
-                        <button className="btn sm ghost danger" onClick={() => remove('unit', u)}>삭제</button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <div className="scroll-x">
+                <table>
+                  <thead>
+                    <tr><th>호실</th><th>상태</th><th>임차인</th><th className="r">보증금</th><th className="r">월세</th><th>만료</th><th></th></tr>
+                  </thead>
+                  <tbody>
+                    {us.map((u) => (
+                      <tr key={u.id}>
+                        <td>
+                          <span className="strong">{u.name}</span>
+                          {(u.floor || u.area || u.memo) && <span className="sub">{[u.floor && `${u.floor}층`, u.area, u.memo].filter(Boolean).join(' · ')}</span>}
+                        </td>
+                        <td>{u.contract_id ? <Badge tone="green">입주</Badge> : <Badge>공실</Badge>}</td>
+                        <td>{u.contract_id ? <Link className="strong" to={`/contracts/${u.contract_id}`}>{u.biz_name || u.tenant_name}</Link> : <span className="muted">–</span>}</td>
+                        <td className="r">{u.contract_id ? <Won v={u.deposit} man /> : <span className="muted">–</span>}</td>
+                        <td className="r">{u.contract_id ? <Won v={u.rent} /> : <span className="muted">–</span>}</td>
+                        <td className="nowrap">{u.contract_id ? <>{u.end_date.replaceAll('-', '.')} <span style={{ marginLeft: 6 }}>{dday(u.days_left)}</span></> : <span className="muted">–</span>}</td>
+                        <td className="row-actions">
+                          <button className="link-btn" onClick={() => setModal({ kind: 'unit', item: u })}>수정</button>
+                          <button className="link-btn danger" style={{ marginLeft: 12 }} onClick={() => remove('unit', u)}>삭제</button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             )}
-          </section>
+          </Section>
         );
       })}
 
@@ -125,6 +132,6 @@ export default function Buildings() {
           />
         </Modal>
       )}
-    </>
+    </div>
   );
 }

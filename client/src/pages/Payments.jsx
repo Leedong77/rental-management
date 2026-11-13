@@ -1,8 +1,11 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useFetch, PageHead, Empty, Badge, MoneyInput } from '../ui.jsx';
-import { api, won, monthStr, addMonths, todayStr } from '../api.js';
+import { useFetch, PageHead, Section, Stats, Stat, Tabs, Empty, Badge, MoneyInput, MonthPicker, Won } from '../ui.jsx';
+import { api, won, monthStr, todayStr } from '../api.js';
+import { tenantLabel } from '../lease.jsx';
 import BankImport from '../components/BankImport.jsx';
+
+const dot = (s) => (s || '').replaceAll('-', '.');
 
 function Row({ r, month, onSaved }) {
   const [edit, setEdit] = useState(null);
@@ -16,20 +19,24 @@ function Row({ r, month, onSaved }) {
   }
   const quickPay = () => save({ amount_due: r.amount_due, amount_paid: r.amount_due, paid_date: todayStr(), memo: r.memo });
   const unpay = () => save({ amount_due: r.amount_due, amount_paid: 0, paid_date: null, memo: r.memo });
+  const who = (
+    <td>
+      <Link className="strong" to={`/contracts/${r.contract_id}`}>{tenantLabel(r)}</Link>
+      <span className="sub">{r.building_name} {r.unit_name}</span>
+    </td>
+  );
 
   if (edit) {
     return (
       <tr className="editing">
-        <td>{r.building_name} {r.unit_name}</td>
-        <td>{r.tenant_name}</td>
-        <td>{r.pay_day}일</td>
+        {who}
+        <td className="nowrap">{r.pay_day}일</td>
         <td><MoneyInput value={edit.amount_due} onChange={(x) => setEdit({ ...edit, amount_due: x })} /></td>
         <td><MoneyInput value={edit.amount_paid} onChange={(x) => setEdit({ ...edit, amount_paid: x })} /></td>
         <td><input type="date" value={edit.paid_date || ''} onChange={(e) => setEdit({ ...edit, paid_date: e.target.value })} /></td>
         <td><input value={edit.memo || ''} placeholder="메모" onChange={(e) => setEdit({ ...edit, memo: e.target.value })} /></td>
-        <td></td>
-        <td className="r nowrap">
-          <button className="btn sm primary" onClick={() => save(edit)}>저장</button>
+        <td className="r nowrap" colSpan={2}>
+          <button className="btn sm primary" onClick={() => save(edit)}>저장</button>{' '}
           <button className="btn sm ghost" onClick={() => setEdit(null)}>취소</button>
         </td>
       </tr>
@@ -37,21 +44,20 @@ function Row({ r, month, onSaved }) {
   }
   return (
     <tr>
-      <td><Link to={`/contracts/${r.contract_id}`}>{r.building_name} {r.unit_name}</Link></td>
-      <td>{r.tenant_name}<div className="muted small">{r.tenant_phone}</div></td>
-      <td>{r.pay_day}일</td>
-      <td className="r">{won(r.amount_due)}</td>
-      <td className="r">{won(r.amount_paid)}</td>
-      <td>{r.paid_date}</td>
+      {who}
+      <td className="nowrap">{r.pay_day}일</td>
+      <td className="r"><Won v={r.amount_due} /></td>
+      <td className="r">{r.amount_paid ? <Won v={r.amount_paid} /> : <span className="muted">–</span>}</td>
+      <td className="nowrap muted">{dot(r.paid_date)}</td>
       <td className="muted small">{r.memo}</td>
       <td>{status}</td>
       <td className="r nowrap">
         {paid ? (
-          <button className="btn sm ghost" onClick={unpay}>취소</button>
+          <button className="link-btn" onClick={unpay}>되돌리기</button>
         ) : (
-          <button className="btn sm primary" onClick={quickPay}>완납 처리</button>
+          <button className="btn sm" onClick={quickPay}>완납 처리</button>
         )}
-        <button className="btn sm ghost" onClick={() => setEdit({ amount_due: r.amount_due, amount_paid: r.amount_paid, paid_date: r.paid_date || todayStr(), memo: r.memo })}>
+        <button className="link-btn" style={{ marginLeft: 12 }} onClick={() => setEdit({ amount_due: r.amount_due, amount_paid: r.amount_paid, paid_date: r.paid_date || todayStr(), memo: r.memo })}>
           수정
         </button>
       </td>
@@ -62,7 +68,7 @@ function Row({ r, month, onSaved }) {
 export default function Payments() {
   const [month, setMonth] = useState(monthStr());
   const [rows, reload] = useFetch(`/payments?month=${month}`);
-  const [filter, setFilter] = useState('');
+  const [filter, setFilter] = useState('all');
   const [importOpen, setImportOpen] = useState(false);
   const [txs, reloadTx] = useFetch(`/bank/transactions?month=${month}`);
   async function undoTx(t) {
@@ -72,72 +78,71 @@ export default function Payments() {
     reloadTx();
   }
 
-  const due = rows?.reduce((s, r) => s + r.amount_due, 0) || 0;
-  const paid = rows?.reduce((s, r) => s + r.amount_paid, 0) || 0;
-  const shown = (rows || []).filter((r) => (filter === 'unpaid' ? r.amount_paid < r.amount_due : true));
-  const [y, m] = month.split('-');
+  const list = rows || [];
+  const due = list.reduce((s, r) => s + r.amount_due, 0);
+  const paid = list.reduce((s, r) => s + r.amount_paid, 0);
+  const owed = list.reduce((s, r) => s + Math.max(0, r.amount_due - r.amount_paid), 0);
+  const unpaid = list.filter((r) => r.amount_paid < r.amount_due);
+  const shown = filter === 'unpaid' ? unpaid : list;
+  const rate = due ? Math.round((paid / due) * 100) : 0;
+  const m = Number(month.split('-')[1]);
 
   return (
-    <>
-      <PageHead title="월별 수납">
-        <div className="month-nav">
-          <button className="btn ghost" onClick={() => setMonth(addMonths(month, -1))}>‹</button>
-          <input type="month" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} />
-          <button className="btn ghost" onClick={() => setMonth(addMonths(month, 1))}>›</button>
-        </div>
-        <div className="seg">
-          <button className={filter === '' ? 'on' : ''} onClick={() => setFilter('')}>전체</button>
-          <button className={filter === 'unpaid' ? 'on' : ''} onClick={() => setFilter('unpaid')}>미납만</button>
-        </div>
-        <button className="btn primary" onClick={() => setImportOpen(true)}>은행 입금내역 가져오기</button>
+    <div className="page">
+      <PageHead title="월세 수납" sub="매달 할 일">
+        <MonthPicker value={month} onChange={setMonth} />
+        <button className="btn primary" onClick={() => setImportOpen(true)}>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14" /></svg>
+          은행 입금내역 가져오기
+        </button>
       </PageHead>
 
-      <div className="stats">
-        <div className="stat"><div className="stat-label">{y}년 {Number(m)}월 청구</div><div className="stat-value">{won(due)}</div></div>
-        <div className="stat"><div className="stat-label">입금</div><div className="stat-value">{won(paid)}</div></div>
-        <div className="stat"><div className="stat-label">미수</div><div className="stat-value danger">{won(due - paid)}</div></div>
-      </div>
+      <Stats>
+        <Stat label={`${m}월 청구`}><Won v={due} /></Stat>
+        <Stat label="입금" bar={rate} sub={`${rate}% 수납`}><Won v={paid} /></Stat>
+        <Stat label="미수" tone={owed ? 'neg' : ''} sub={`${unpaid.length}건`}><Won v={owed} /></Stat>
+      </Stats>
 
-      <section className="card">
+      <Tabs value={filter} onChange={setFilter} items={[['all', '전체', list.length], ['unpaid', '미납', unpaid.length]]} />
+      <div className="section scroll-x">
         {!rows ? null : shown.length === 0 ? (
-          <Empty>{rows.length ? '미납이 없습니다' : '이 달에 해당하는 계약이 없습니다'}</Empty>
+          <Empty>{list.length ? `${m}월 미납이 없습니다` : '이 달에 해당하는 계약이 없습니다'}</Empty>
         ) : (
           <table>
             <thead>
-              <tr><th>호실</th><th>임차인</th><th>납부일</th><th className="r">청구액</th><th className="r">입금액</th><th>입금일</th><th>메모</th><th>상태</th><th></th></tr>
+              <tr><th>임차인</th><th>납부일</th><th className="r">청구</th><th className="r">입금</th><th>입금일</th><th>메모</th><th>상태</th><th></th></tr>
             </thead>
             <tbody>
-              {shown.map((r) => <Row key={r.contract_id} r={r} month={month} onSaved={reload} />)}
+              {shown.map((r) => <Row key={r.contract_id} r={r} month={month} onSaved={() => { reload(); }} />)}
             </tbody>
           </table>
         )}
-      </section>
-      <p className="muted small">청구액은 기본으로 계약의 "월세 + 관리비"이며, 수정 버튼으로 이번 달만 바꿀 수 있습니다.</p>
+        <p className="note">청구액은 계약의 월세 + 관리비입니다. 이번 달만 다르면 "수정"에서 바꾸세요.</p>
+      </div>
 
       {txs?.length > 0 && (
-        <section className="card">
-          <div className="card-head"><h2>{Number(m)}월 은행에서 가져온 입금</h2></div>
+        <Section title={`${m}월 은행에서 가져온 입금`} count={txs.length}>
           <table>
-            <thead><tr><th>입금일</th><th>은행</th><th>내용</th><th className="r">금액</th><th>호실</th><th></th></tr></thead>
+            <thead><tr><th>입금일</th><th>은행</th><th>통장 내용</th><th>연결된 호실</th><th className="r">금액</th><th></th></tr></thead>
             <tbody>
               {txs.map((t) => (
                 <tr key={t.id}>
-                  <td>{t.tx_date}</td>
-                  <td>{t.bank}</td>
-                  <td className="small">{t.description}</td>
-                  <td className="r">{won(t.amount)}</td>
-                  <td>{t.building_name} {t.unit_name} · {t.tenant_name}</td>
-                  <td className="r"><button className="btn sm ghost danger" onClick={() => undoTx(t)}>취소</button></td>
+                  <td className="nowrap">{dot(t.tx_date)}</td>
+                  <td className="muted">{t.bank}</td>
+                  <td className="muted">{t.description}</td>
+                  <td className="nowrap">{t.building_name} {t.unit_name} <span className="muted">· {t.tenant_name}</span></td>
+                  <td className="r"><Won v={t.amount} /></td>
+                  <td className="row-actions"><button className="link-btn danger" onClick={() => undoTx(t)}>취소</button></td>
                 </tr>
               ))}
             </tbody>
           </table>
-        </section>
+        </Section>
       )}
 
       {importOpen && (
         <BankImport onClose={() => setImportOpen(false)} onDone={() => { setImportOpen(false); reload(); reloadTx(); }} />
       )}
-    </>
+    </div>
   );
 }
