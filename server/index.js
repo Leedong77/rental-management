@@ -13,6 +13,25 @@ const bankUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize:
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 4000;
 const app = express();
+
+// ---------- 내 컴퓨터에서 연 화면만 허용 ----------
+// 다른 웹사이트가 내 브라우저를 통해 몰래 장부를 읽거나 바꾸지 못하게 막는다
+// (Host 검사: DNS 리바인딩 차단 / Origin 검사: 다른 사이트에서 보낸 요청 차단)
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+const hostOf = (h) => String(h || '').toLowerCase().replace(/:\d+$/, '');
+app.use((req, res, next) => {
+  if (!LOCAL_HOSTS.has(hostOf(req.headers.host))) return res.status(403).send('Forbidden');
+  const origin = req.headers.origin;
+  if (origin && origin !== 'null') {
+    let ok = false;
+    try { ok = LOCAL_HOSTS.has(new URL(origin).hostname.toLowerCase().replace(/^\[?(::1)\]?$/, '[::1]')); } catch {}
+    if (!ok) return res.status(403).json({ error: '허용되지 않은 요청입니다' });
+  } else if (origin === 'null' && req.method !== 'GET' && req.method !== 'HEAD') {
+    return res.status(403).json({ error: '허용되지 않은 요청입니다' });
+  }
+  next();
+});
+
 app.use(express.json());
 
 // ---------- helpers ----------
