@@ -346,6 +346,13 @@ input[type='file'] { height: auto; padding: 10px; border: 1px dashed var(--line-
   color: var(--ink-3); border-radius: 8px; font-weight: 600; transition: background .15s, color .15s, box-shadow .15s;
 }
 .toggle { display: flex; }
+/* 납부일: 날짜 입력 + 매월 말일 버튼 */
+.payday-row { display: flex; gap: 6px; align-items: center; }
+.payday-row > input { flex: 1; min-width: 0; }
+.payday-row > input[readonly] { cursor: pointer; font-weight: 600; }
+.payday-row > .toggle { flex: none; }
+.payday-row > .toggle button { padding: 0 14px; white-space: nowrap; }
+.payday-row > .toggle button.on { background: var(--ink); color: #fff; }
 .toggle button { flex: 1; height: 32px; }
 .seg button:hover, .toggle button:hover { color: var(--ink); }
 .seg button.on, .toggle button.on { background: #fff; color: var(--ink); box-shadow: 0 1px 3px rgba(24,24,22,.1), 0 1px 1px rgba(24,24,22,.04); }

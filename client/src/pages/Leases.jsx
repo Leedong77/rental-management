@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { useFetch, PageHead, Section, Tabs, Empty, Badge, Won, dday, RowMenu } from '../ui.jsx';
+import { useFetch, PageHead, Section, Tabs, Empty, Badge, Won, dday, RowMenu, payDayLabel } from '../ui.jsx';
 import { api, todayStr } from '../api.js';
 import { NewLeaseModal, TenantModal, tenantLabel } from '../lease.jsx';
 
@@ -92,7 +92,7 @@ export default function Leases() {
                   </td>
                   <td className="nowrap">{c.building_name} {c.unit_name}</td>
                   <td className="nowrap">{c.start_date.replaceAll('-', '.')} – {c.end_date.replaceAll('-', '.')}</td>
-                  <td className="nowrap">매월 {c.pay_day}일</td>
+                  <td className="nowrap">{payDayLabel(c.pay_day)}</td>
                   <td>{state(c)}</td>
                   <td className="r"><Won v={c.deposit} man /></td>
                   <td className="r"><Won v={c.rent} /></td>

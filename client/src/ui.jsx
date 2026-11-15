@@ -139,6 +139,24 @@ export function Field({ f, v, set }) {
     input = <MoneyInput value={v[f.name]} onChange={(x) => set(f.name, x)} />;
   } else if (f.type === 'date') {
     input = <DateInput value={v[f.name]} required={f.required} onChange={(x) => set(f.name, x)} />;
+  } else if (f.type === 'payday') {
+    // 1~30일은 그날, 31(=매월 말일)은 달마다 마지막 날(2월 28·29일, 4월 30일 …)
+    const eom = Number(v[f.name]) >= 31;
+    input = (
+      <div className="payday-row">
+        {eom ? (
+          <input type="text" value="매월 말일" readOnly onClick={() => set(f.name, '')} title="눌러서 날짜 직접 입력" />
+        ) : (
+          <input
+            type="number" min={1} max={31} value={v[f.name]} required={f.required} placeholder="일"
+            onChange={(e) => set(f.name, e.target.value)}
+          />
+        )}
+        <div className="toggle">
+          <button type="button" className={eom ? 'on' : ''} onClick={() => set(f.name, eom ? 1 : 31)}>매월 말일</button>
+        </div>
+      </div>
+    );
   } else {
     input = (
       <input
@@ -156,6 +174,9 @@ export function Field({ f, v, set }) {
     </label>
   );
 }
+
+/** 납부일 표시: 31(말일)은 "매월 말일", 나머지는 "매월 N일" */
+export const payDayLabel = (d) => (Number(d) >= 31 ? '매월 말일' : `매월 ${d || 1}일`);
 
 export function MoneyInput({ value, onChange }) {
   const display = value === '' || value === null || value === undefined ? '' : Number(value).toLocaleString('ko-KR');

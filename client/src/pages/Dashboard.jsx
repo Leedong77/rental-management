@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { useFetch, PageHead, Section, Stats, Stat, Empty, Won, dday } from '../ui.jsx';
+import { useFetch, PageHead, Section, Stats, Stat, Empty, Won, dday, payDayLabel } from '../ui.jsx';
 import { tenantLabel } from '../lease.jsx';
 
 const dot = (s) => (s || '').replaceAll('-', '.');
@@ -61,7 +61,7 @@ export default function Dashboard() {
                   <tr key={r.contract_id + r.month}>
                     <td>
                       <Link className="strong" to={`/contracts/${r.contract_id}`}>{tenantLabel(r)}</Link>
-                      <span className="sub">{r.building_name} {r.unit_name} · {Number(r.month.slice(5))}월분 · 매월 {r.pay_day}일</span>
+                      <span className="sub">{r.building_name} {r.unit_name} · {Number(r.month.slice(5))}월분 · {payDayLabel(r.pay_day)}</span>
                     </td>
                     <td className="muted nowrap">{r.tenant_phone}</td>
                     <td className="r neg"><Won v={r.due - r.paid} /></td>

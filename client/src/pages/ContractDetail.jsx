@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useNavigate, useParams, Link } from 'react-router-dom';
-import { useFetch, PageHead, Section, Stats, Stat, Modal, Form, Empty, Badge, Won, dday, Confirm, RowMenu } from '../ui.jsx';
+import { useFetch, PageHead, Section, Stats, Stat, Modal, Form, Empty, Badge, Won, dday, Confirm, RowMenu, payDayLabel } from '../ui.jsx';
 import { api, man, todayStr } from '../api.js';
 import { ContractModal, TenantModal, splitVat, tenantLabel } from '../lease.jsx';
 import MoveoutForm from '../components/MoveoutForm.jsx';
@@ -62,7 +62,7 @@ export default function ContractDetail() {
         <Stat label={`월세 · 부가세 ${c.vat_included ? '포함' : '별도'}`} sub={<>공급가액 <Won v={supply} /> · 세액 <Won v={vat} /></>}>
           <Won v={c.rent} />
         </Stat>
-        <Stat label="관리비" sub={`매월 ${c.pay_day}일 납부`}><Won v={c.mgmt_fee} /></Stat>
+        <Stat label="관리비" sub={`${payDayLabel(c.pay_day)} 납부`}><Won v={c.mgmt_fee} /></Stat>
         <Stat label="계약 종료일" sub={`${dot(c.start_date)} 시작`}>{dot(c.end_date)}</Stat>
       </Stats>
 
@@ -71,7 +71,7 @@ export default function ContractDetail() {
           <dl className="info">
             <dt>호실</dt><dd>{c.building_name} {c.unit_name}</dd>
             <dt>기간</dt><dd>{dot(c.start_date)} – {dot(c.end_date)}</dd>
-            <dt>납부일</dt><dd>매월 {c.pay_day}일</dd>
+            <dt>납부일</dt><dd>{payDayLabel(c.pay_day)}</dd>
             <dt>세금계산서</dt><dd>{c.tax_invoice ? '매월 발행' : '발행 안 함'}</dd>
             <dt>통장 입금자명</dt><dd>{c.payer_name || <span className="muted">임차인 이름·상호로 자동 인식</span>}</dd>
             <dt>특약·메모</dt><dd className="pre">{c.memo || <span className="muted">없음</span>}</dd>

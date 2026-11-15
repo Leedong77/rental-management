@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { useFetch, PageHead, Section, Stats, Stat, Tabs, Empty, Badge, MoneyInput, MonthPicker, DateInput, Won, Modal, FormActions, RowMenu } from '../ui.jsx';
+import { useFetch, PageHead, Section, Stats, Stat, Tabs, Empty, Badge, MoneyInput, MonthPicker, DateInput, Won, Modal, FormActions, RowMenu, payDayLabel } from '../ui.jsx';
 import { api, won, monthStr, todayStr } from '../api.js';
 import { tenantLabel } from '../lease.jsx';
 import BankImport from '../components/BankImport.jsx';
@@ -70,7 +70,7 @@ function Row({ r, month, onSaved, onManual, onEdit }) {
         <span className="sub">{r.building_name} {r.unit_name}</span>
       </td>
       <td className="pay-day nowrap">
-        매월 {r.pay_day}일
+        {payDayLabel(r.pay_day)}
         {dueHint && <small className={late ? 'neg' : ''}>{dueHint}</small>}
       </td>
       <td>

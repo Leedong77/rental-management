@@ -53,7 +53,15 @@ export function contractFields(units, current) {
     { name: 'deposit', label: '보증금', type: 'money' },
     { name: 'rent', label: '월세', type: 'money', hint: vatHint },
     { name: 'mgmt_fee', label: '관리비', type: 'money' },
-    { name: 'pay_day', label: '납부일 (매월)', type: 'number', default: 1 },
+    {
+      name: 'pay_day', label: '납부일 (매월)', type: 'payday', default: 1,
+      hint: (v) => {
+        const d = Number(v.pay_day);
+        if (d >= 31) return '달마다 마지막 날 (2월 28·29일, 4월 30일 …)';
+        if (d >= 29) return `${d}일이 없는 달(2월 등)은 그달 말일로 계산`;
+        return null;
+      },
+    },
     { name: 'vat_included', label: '월세 부가세', type: 'yesno', yes: '포함', no: '별도', default: 1 },
     { name: 'tax_invoice', label: '세금계산서', type: 'yesno', yes: '매월 발행', no: '안 함', default: 1 },
     { name: 'payer_name', label: '통장 입금자명', full: true, placeholder: '통장에 찍히는 이름이 다를 때만 (여러 개면 쉼표)' },
