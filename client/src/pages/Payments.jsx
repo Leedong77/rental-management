@@ -97,14 +97,111 @@ function Row({ r, month, onSaved, onManual, onEdit }) {
   );
 }
 
+const ymLabel = (ym) => `${ym.slice(0, 4)}년 ${Number(ym.slice(5))}월`;
+
+/** 전체 기간 보기: 연도별 / 처음부터 지금까지 합계 */
+function PaymentSummary({ year, setYear, onPickMonth }) {
+  const [d] = useFetch(`/payments/summary?year=${year}`);
+  const [by, setBy] = useState('month');
+  if (!d) return null;
+  const { total } = d;
+  const rate = total.due ? Math.round((total.paid / total.due) * 100) : 0;
+  const owedTenants = d.tenants.filter((t) => t.owed > 0).length;
+  const period = d.from === d.to ? ymLabel(d.from) : `${ymLabel(d.from)} ~ ${ymLabel(d.to)}`;
+  const pct = (p, q) => (q ? Math.min(100, Math.round((p / q) * 100)) : 0);
+
+  return (
+    <>
+      <div className="seg year-seg">
+        <button type="button" className={year === 'all' ? 'on' : ''} onClick={() => setYear('all')}>전체</button>
+        {d.years.map((y) => (
+          <button type="button" key={y} className={year === y ? 'on' : ''} onClick={() => setYear(y)}>{y}년</button>
+        ))}
+      </div>
+
+      <Stats>
+        <Stat label="총 청구" sub={period}><Won v={total.due} /></Stat>
+        <Stat label="총 입금" bar={rate} sub={`${rate}% 수납`}><Won v={total.paid} /></Stat>
+        <Stat label="안 들어온 돈" tone={total.owed ? 'neg' : ''} sub={owedTenants ? `임차인 ${owedTenants}명` : '미수 없음'}><Won v={total.owed} /></Stat>
+      </Stats>
+
+      <Tabs value={by} onChange={setBy} items={[['month', '달별', d.months.length], ['tenant', '임차인별', d.tenants.length]]} />
+      <div className="section scroll-x">
+        {by === 'month' ? (
+          d.months.length === 0 ? <Empty>이 기간에 수납 기록이 없습니다</Empty> : (
+            <table className="pay-table">
+              <thead><tr><th>달</th><th>계약</th><th className="r">청구</th><th className="r">입금</th><th className="r">안 들어온 돈</th></tr></thead>
+              <tbody>
+                {d.months.map((x) => (
+                  <tr key={x.month}>
+                    <td><button type="button" className="month-link" onClick={() => onPickMonth(x.month)}>{ymLabel(x.month)}</button></td>
+                    <td className="muted nowrap">{x.count}건{x.unpaid > 0 && <span className="neg"> · 미납 {x.unpaid}</span>}</td>
+                    <td className="r"><Won v={x.due} /></td>
+                    <td className="r">
+                      <div className="pay-amt">
+                        <Won v={x.paid} />
+                        <div className={'mini-bar' + (x.paid < x.due ? ' part' : '')}><div style={{ width: pct(x.paid, x.due) + '%' }} /></div>
+                      </div>
+                    </td>
+                    <td className={'r' + (x.owed ? ' neg' : ' muted')}>{x.owed ? <Won v={x.owed} /> : '–'}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr><td>합계</td><td></td><td className="r"><Won v={total.due} /></td><td className="r"><Won v={total.paid} /></td><td className={"r" + (total.owed ? " neg" : "")}><Won v={total.owed} /></td></tr>
+              </tfoot>
+            </table>
+          )
+        ) : (
+          d.tenants.length === 0 ? <Empty>이 기간에 수납 기록이 없습니다</Empty> : (
+            <table className="pay-table">
+              <thead><tr><th>임차인</th><th>기간</th><th className="r">청구</th><th className="r">입금</th><th className="r">안 들어온 돈</th></tr></thead>
+              <tbody>
+                {d.tenants.map((t) => (
+                  <tr key={t.contract_id}>
+                    <td>
+                      <Link className="strong" to={`/contracts/${t.contract_id}`}>{tenantLabel(t)}</Link>
+                      <span className="sub">{t.building_name} {t.unit_name}{t.status === 'ended' ? ' · 종료' : ''}</span>
+                    </td>
+                    <td className="muted nowrap">{t.months}개월</td>
+                    <td className="r"><Won v={t.due} /></td>
+                    <td className="r"><Won v={t.paid} /></td>
+                    <td className={'r' + (t.owed ? ' neg' : ' muted')}>
+                      {t.owed ? <Won v={t.owed} /> : '–'}
+                      {t.unpaid_months.length > 0 && (
+                        <span className="sub">{t.unpaid_months.slice(-4).map((m) => `${Number(m.slice(5))}월`).join(', ')}{t.unpaid_months.length > 4 ? ` 외 ${t.unpaid_months.length - 4}` : ''}</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr><td>합계</td><td></td><td className="r"><Won v={total.due} /></td><td className="r"><Won v={total.paid} /></td><td className={"r" + (total.owed ? " neg" : "")}><Won v={total.owed} /></td></tr>
+              </tfoot>
+            </table>
+          )
+        )}
+        <p className="note">
+          이번 달까지 합계입니다. 장부를 쓰기 시작한 {ymLabel(d.track_from)} 이전은 은행 엑셀·직접 입력으로 기록된 것만 셉니다.
+          달 이름을 누르면 그 달 수납으로 갑니다.
+        </p>
+      </div>
+    </>
+  );
+}
+
 export default function Payments() {
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
+  const view = params.get('view') === 'total' ? 'total' : 'month';
+  const [year, setYear] = useState('all');
+  const setView = (v) => setParams(v === 'total' ? { view: 'total' } : {}, { replace: true });
   const [month, setMonth] = useState(params.get('month') || monthStr());
   const [rows, reload] = useFetch(`/payments?month=${month}`);
   const [filter, setFilter] = useState('all');
   const [importOpen, setImportOpen] = useState(false);
   const [manual, setManual] = useState(null); // {preset?}
   const [editing, setEditing] = useState(null);
+  const [summaryKey, setSummaryKey] = useState(0); // 엑셀 가져온 뒤 전체 합계 다시 읽기
   const [txs, reloadTx] = useFetch(`/bank/transactions?month=${month}`);
   async function undoTx(t) {
     if (!confirm(`${t.tx_date} ${won(t.amount)} 입금 기록을 취소할까요? 수납액에서도 빠집니다.`)) return;
@@ -126,13 +223,20 @@ export default function Payments() {
   return (
     <div className="page">
       <PageHead title="월세 수납" sub="매달 할 일">
-        <MonthPicker value={month} onChange={setMonth} />
+        <div className="seg">
+          <button type="button" className={view === 'month' ? 'on' : ''} onClick={() => setView('month')}>월별</button>
+          <button type="button" className={view === 'total' ? 'on' : ''} onClick={() => setView('total')}>전체 기간</button>
+        </div>
+        {view === 'month' && <MonthPicker value={month} onChange={setMonth} />}
         <button className="btn primary" onClick={() => setImportOpen(true)}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14" /></svg>
           은행 입금내역 가져오기
         </button>
       </PageHead>
 
+      {view === 'total' ? (
+        <PaymentSummary key={summaryKey} year={year} setYear={setYear} onPickMonth={(m) => { setMonth(m); setView('month'); }} />
+      ) : (<>
       <Stats>
         <Stat label={`${m}월 청구`}><Won v={due} /></Stat>
         <Stat label="입금" bar={rate} sub={`${rate}% 수납`}><Won v={paid} /></Stat>
@@ -175,6 +279,7 @@ export default function Payments() {
           </table>
         </Section>
       )}
+      </>)}
 
       {editing && (
         <PayEdit r={editing} month={month} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); reload(); }} />
@@ -188,7 +293,7 @@ export default function Payments() {
         />
       )}
       {importOpen && (
-        <BankImport onClose={() => setImportOpen(false)} onDone={() => { setImportOpen(false); reload(); reloadTx(); }} />
+        <BankImport onClose={() => setImportOpen(false)} onDone={() => { setImportOpen(false); reload(); reloadTx(); setSummaryKey((k) => k + 1); }} />
       )}
     </div>
   );

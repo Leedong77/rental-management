@@ -629,3 +629,8 @@ select.warn { border-color: #e0c48e; background-color: var(--warn-soft); }
 .pk-link.muted { color: var(--ink-3); }
 .pk-link.muted:hover { background: var(--field); color: var(--ink); }
 
+
+/* 월세 수납 · 전체 기간 */
+.year-seg { margin: 0 0 16px 4px; flex-wrap: wrap; }
+.month-link { background: none; border: none; padding: 0; cursor: pointer; font: inherit; font-weight: 650; color: var(--ink); white-space: nowrap; }
+.month-link:hover { text-decoration: underline; text-underline-offset: 3px; }

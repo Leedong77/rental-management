@@ -291,6 +291,64 @@ function monthRows(month) {
   }));
 }
 app.get('/api/payments', (req, res) => res.json(monthRows(req.query.month || thisMonth())));
+
+// 전체 기간 합계: ?year=2026 또는 ?year=all
+// - 이번 달까지만 (앞으로 올 달은 아직 청구 전이라 뺀다)
+// - 장부를 쓰기 시작한 달(track_from) 이전은 실제 기록(은행 엑셀·직접 입력)이 있는 것만 센다
+const nextMonth = (ym) => {
+  const [y, m] = ym.split('-').map(Number);
+  return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
+};
+app.get('/api/payments/summary', (req, res) => {
+  const now = thisMonth();
+  const trackFrom = getSetting('track_from') || now;
+  const found = get(
+    `SELECT MIN(m) first FROM (
+       SELECT MIN(month) m FROM payments
+       UNION ALL SELECT MIN(substr(start_date,1,7)) FROM contracts WHERE substr(start_date,1,7) >= ?)`,
+    trackFrom
+  ).first;
+  const first = [found, trackFrom, now].filter(Boolean).sort()[0];
+  const years = [];
+  for (let y = Number(now.slice(0, 4)); y >= Number(first.slice(0, 4)); y--) years.push(String(y));
+
+  const year = /^\d{4}$/.test(req.query.year || '') ? req.query.year : 'all';
+  let from = year === 'all' ? first : `${year}-01`;
+  let to = year === 'all' ? now : `${year}-12`;
+  if (to > now) to = now;
+  if (from < first) from = first;
+
+  const months = [];
+  const byContract = new Map();
+  for (let m = from; m <= to; m = nextMonth(m)) {
+    const rows = monthRows(m).filter((r) => m >= trackFrom || r.payment_id);
+    if (!rows.length) continue; // 셀 것이 없는 달은 표에서 뺀다
+    const due = rows.reduce((s, r) => s + r.amount_due, 0);
+    const paid = rows.reduce((s, r) => s + r.amount_paid, 0);
+    const owed = rows.reduce((s, r) => s + Math.max(0, r.amount_due - r.amount_paid), 0);
+    months.push({ month: m, count: rows.length, due, paid, owed, unpaid: rows.filter((r) => r.amount_paid < r.amount_due).length });
+    for (const r of rows) {
+      const c = byContract.get(r.contract_id) || {
+        contract_id: r.contract_id, tenant_name: r.tenant_name, biz_name: r.biz_name,
+        building_name: r.building_name, unit_name: r.unit_name, status: r.status, months: 0, due: 0, paid: 0, owed: 0, unpaid_months: [],
+      };
+      c.months++;
+      c.due += r.amount_due;
+      c.paid += r.amount_paid;
+      const left = Math.max(0, r.amount_due - r.amount_paid);
+      c.owed += left;
+      if (left > 0) c.unpaid_months.push(m);
+      byContract.set(r.contract_id, c);
+    }
+  }
+  const sum = (k) => months.reduce((s, x) => s + x[k], 0);
+  res.json({
+    year, years, from, to, track_from: trackFrom,
+    total: { due: sum('due'), paid: sum('paid'), owed: sum('owed') },
+    months: months.reverse(),
+    tenants: [...byContract.values()].sort((a, b) => b.owed - a.owed || a.building_name.localeCompare(b.building_name) || a.unit_name.localeCompare(b.unit_name)),
+  });
+});
 app.put('/api/payments', (req, res) => {
   const { contract_id, month, amount_due, amount_paid, paid_date, memo } = req.body;
   run(
