@@ -33,7 +33,7 @@
 |---|---|---|
 | 서버 | Node.js 22, Express 5 | 혼자 쓰는 프로그램이라 설치가 간단해야 했음. `실행.bat` 한 번으로 켜짐 |
 | DB | SQLite (Node 내장 `node:sqlite`) | DB 서버를 따로 설치하지 않고 파일 하나(`data/rental.db`)에 저장. 백업은 폴더 복사로 끝남 |
-| 화면 | React 18, Vite, React Router | |
+| 화면 | React 18, Vite, React Router | 수납·계산서·계약·퇴실 화면을 페이지별로 나눠 만들기 위해 |
 | 엑셀 읽기 | SheetJS(xlsx) | 은행·홈택스의 .xls/.xlsx/.csv를 모두 읽기 위해 |
 | 파일 업로드 | multer | 계약서·퇴실 사진 첨부 |
 
