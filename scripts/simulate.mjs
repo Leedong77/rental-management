@@ -378,6 +378,24 @@ const lateRow = (await upload('/tax-invoices/parse', [['late.csv', lateInv]])).r
 check('종료일이 지난 계약 중 계약에 연결', lateRow?.contract_id === LC.id, JSON.stringify(lateRow));
 check('"계약기간 밖의 달" 경고가 붙지 않음', !lateRow?.warnings.some((w) => /계약기간 밖/.test(w)), JSON.stringify(lateRow?.warnings));
 
+// --- 잔액·시간 칸이 없는 은행 양식: 같은 날 같은 금액 두 건은 서로 다른 입금
+const twin = '﻿거래일자,입금액,적요\n2027-09-05,"600,000",쌍둥이입금\n2027-09-05,"600,000",쌍둥이입금\n2027-09-06,"100,000",다른입금\n';
+let tw = await upload('/bank/parse', [['twin.csv', twin]]);
+check('완전히 같은 두 줄을 두 건으로 읽음', tw.rows.length === 3 && new Set(tw.rows.map((r) => r.hash)).size === 3, JSON.stringify(tw.rows.map((r) => r.hash.slice(-6))));
+await post('/bank/import', { bank: '기타', rows: tw.rows.map((r) => ({ ...r, contract_id: LAN.id, month: '2027-09' })) });
+check('두 건 모두 수납에 반영', (await paidOf('2027-09', LAN.id)) === 1300000, await paidOf('2027-09', LAN.id));
+tw = await upload('/bank/parse', [['twin.csv', twin]]);
+check('같은 파일을 다시 올리면 세 줄 모두 중복', tw.rows.every((r) => r.duplicate), JSON.stringify(tw.rows.map((r) => r.duplicate)));
+
+// --- 올린 파일 열기: 사진·PDF만 브라우저에서 바로 열고, 나머지는 내려받기
+const docUp = await upload('/documents', [['주의.html', '<script>alert(1)</script>'], ['계약서.pdf', '%PDF-1.4']], { category: '계약서' });
+const dispo = async (id) => (await fetch(`${B}/documents/${id}/download?inline=1`)).headers;
+const htmlHead = await dispo(docUp.ids[0]);
+const pdfHead = await dispo(docUp.ids[1]);
+check('html 파일은 inline으로 열리지 않음', /^attachment/.test(htmlHead.get('content-disposition') || ''), htmlHead.get('content-disposition'));
+check('pdf 파일은 inline으로 열림', /^inline/.test(pdfHead.get('content-disposition') || ''), pdfHead.get('content-disposition'));
+check('응답에 nosniff 헤더', htmlHead.get('x-content-type-options') === 'nosniff');
+
 server.kill();
 console.log(`\n통과 ${pass} / 실패 ${fail}`);
 failures.forEach((f) => console.log(f));
