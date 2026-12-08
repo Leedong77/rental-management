@@ -369,6 +369,15 @@ check('계약이 있는 임차인 삭제는 400 "삭제할 수 없습니다"', b
 check('세금계산서 수정: 없는 계약 404', (await put('/tax-invoices', { contract_id: 99999, month: '2027-06', supply_amount: 1, vat_amount: 1 })).status === 404);
 check('세금계산서 수정: 월 형식 틀리면 400', (await put('/tax-invoices', { contract_id: LAN.id, month: '2027/06', supply_amount: 1, vat_amount: 1 })).status === 400);
 
+// --- 홈택스 매칭: 계약 중이면 종료일이 지난 달도 계약기간 안으로 본다 (은행 매칭과 같은 기준)
+const LC = await post('/leases', { tenant: { name: '묵시갱신', biz_name: '묵시상회', biz_no: '900-00-00009', email: 'm@x.com' },
+  contract: { unit_id: (await post('/units', { building_id: bR.id, name: '3호' })).id, start_date: '2025-01-01', end_date: '2025-12-31', rent: 1100000, pay_day: 5, vat_included: 1, tax_invoice: 1 } });
+const lateInv = '﻿작성일자,승인번호,공급자사업자등록번호,공급받는자사업자등록번호,상호,합계금액,공급가액,세액,전자세금계산서분류\n' +
+  '2026-03-31,20260331-00000009-00000001,,900-00-00009,묵시상회,1100000,1000000,100000,세금계산서\n';
+const lateRow = (await upload('/tax-invoices/parse', [['late.csv', lateInv]])).rows[0];
+check('종료일이 지난 계약 중 계약에 연결', lateRow?.contract_id === LC.id, JSON.stringify(lateRow));
+check('"계약기간 밖의 달" 경고가 붙지 않음', !lateRow?.warnings.some((w) => /계약기간 밖/.test(w)), JSON.stringify(lateRow?.warnings));
+
 server.kill();
 console.log(`\n통과 ${pass} / 실패 ${fail}`);
 failures.forEach((f) => console.log(f));

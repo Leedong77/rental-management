@@ -588,7 +588,8 @@ const digitsOnly = (v) => String(v ?? '').replace(/\D/g, '');
 function contractIndex() {
   return all(
     `SELECT c.id contract_id, c.rent, c.vat_included, c.start_date, c.end_date, c.status,
-       u.name unit_name, b.name building_name, b.owner_biz_no, t.name tenant_name, t.biz_name, t.biz_no
+       u.name unit_name, b.name building_name, b.owner_biz_no, t.name tenant_name, t.biz_name, t.biz_no,
+       ${EFF_END('c')} eff_end
      FROM contracts c JOIN units u ON u.id=c.unit_id JOIN buildings b ON b.id=u.building_id JOIN tenants t ON t.id=c.tenant_id`
   ).map((c) => ({ ...c, biz: digitsOnly(c.biz_no), owner: digitsOnly(c.owner_biz_no), ...splitVat(c.rent, c.vat_included) }));
 }
@@ -602,7 +603,8 @@ function matchInvoice(it, contracts) {
 
   let hits = contracts.filter((c) => c.biz && c.biz === it.buyer_biz_no);
   const narrow = (f) => { const x = hits.filter(f); if (x.length) hits = x; };
-  if (hits.length > 1) narrow((c) => c.start_date.slice(0, 7) <= month && c.end_date.slice(0, 7) >= month);
+  // 계약 중이면 종료일이 지나도 이어지는 것으로 본다 (은행 매칭, 수납 대상과 같은 기준)
+  if (hits.length > 1) narrow((c) => c.start_date.slice(0, 7) <= month && c.eff_end.slice(0, 7) >= month);
   if (hits.length > 1 && it.supplier_biz_no) narrow((c) => c.owner === it.supplier_biz_no);
   if (hits.length > 1) narrow((c) => c.supply === it.supply);
   if (hits.length !== 1) return { ...r, status: hits.length ? 'ambiguous' : 'unmatched', candidates: hits.map((c) => c.contract_id) };
@@ -611,7 +613,7 @@ function matchInvoice(it, contracts) {
   // 수정(마이너스) 세금계산서: 원본만 보관하고 계약에 표시만 한다 (발행 기록을 덮어쓰지 않음)
   if (r.warnings.some((w) => w.startsWith('수정'))) return { ...r, contract_id: c.contract_id, status: 'modified' };
   if (c.supply !== it.supply || c.vat !== it.vat) r.warnings.push(`계약 금액(공급가액 ${c.supply.toLocaleString()})과 다름`);
-  if (c.start_date.slice(0, 7) > month || c.end_date.slice(0, 7) < month) r.warnings.push('계약기간 밖의 달');
+  if (c.start_date.slice(0, 7) > month || c.eff_end.slice(0, 7) < month) r.warnings.push('계약기간 밖의 달');
   const existing = get('SELECT * FROM tax_invoices WHERE contract_id=? AND month=?', c.contract_id, month);
   let status = 'new';
   if (existing) status = existing.approval_no && existing.approval_no !== it.approval_no ? 'conflict' : 'update';
@@ -764,7 +766,7 @@ function payerCandidates() {
   return all(
     `SELECT c.id contract_id, c.rent, c.mgmt_fee, c.payer_name, c.status, c.start_date, u.name unit_name, b.name building_name,
        t.name tenant_name, t.biz_name, t.ceo_name,
-       CASE WHEN c.status='active' THEN '9999-12-31' ELSE COALESCE((SELECT moveout_date FROM moveouts m WHERE m.contract_id=c.id), c.end_date) END eff_end
+       ${EFF_END('c')} eff_end
      FROM contracts c JOIN units u ON u.id=c.unit_id JOIN buildings b ON b.id=u.building_id JOIN tenants t ON t.id=c.tenant_id
      ORDER BY c.status, b.name, u.name`
   ).map((c) => ({

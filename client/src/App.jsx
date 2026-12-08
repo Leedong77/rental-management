@@ -9,6 +9,7 @@ import Payments from './pages/Payments.jsx';
 import TaxInvoices from './pages/TaxInvoices.jsx';
 import Moveouts from './pages/Moveouts.jsx';
 import Documents from './pages/Documents.jsx';
+import { NotFound } from './ui.jsx';
 
 // 1.5px 선 아이콘 (24 그리드)
 const I = {
@@ -139,6 +140,7 @@ export default function App() {
           <Route path="/tax-invoices" element={<TaxInvoices />} />
           <Route path="/moveouts" element={<Moveouts />} />
           <Route path="/documents" element={<Documents />} />
+          <Route path="*" element={<NotFound />} />
         </Routes>
       </main>
     </div>

@@ -1,4 +1,5 @@
-async function request(method, url, body) {
+// quiet: 실패해도 alert를 띄우지 않는다 (화면이 직접 안내할 때)
+async function request(method, url, body, { quiet = false } = {}) {
   const opts = { method, headers: {} };
   if (body instanceof FormData) opts.body = body;
   else if (body !== undefined) {
@@ -9,14 +10,15 @@ async function request(method, url, body) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const msg = data.error || `요청 실패 (${res.status})`;
-    alert(msg);
-    throw new Error(msg);
+    if (!quiet) alert(msg);
+    throw Object.assign(new Error(msg), { status: res.status });
   }
   return data;
 }
 
 export const api = {
   get: (u) => request('GET', u),
+  getQuiet: (u) => request('GET', u, undefined, { quiet: true }),
   post: (u, b) => request('POST', u, b),
   put: (u, b) => request('PUT', u, b),
   del: (u) => request('DELETE', u),

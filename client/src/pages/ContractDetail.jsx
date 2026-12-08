@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useNavigate, useParams, Link } from 'react-router-dom';
-import { useFetch, PageHead, Section, Stats, Stat, Modal, Form, Empty, Badge, Won, dday, Confirm, RowMenu, payDayLabel } from '../ui.jsx';
+import { useFetch, NotFound, PageHead, Section, Stats, Stat, Modal, Form, Empty, Badge, Won, dday, Confirm, RowMenu, payDayLabel } from '../ui.jsx';
 import { api, man, todayStr } from '../api.js';
 import { ContractModal, TenantModal, splitVat, tenantLabel } from '../lease.jsx';
 import MoveoutForm from '../components/MoveoutForm.jsx';
@@ -12,9 +12,14 @@ const dot = (s) => (s || '').replaceAll('-', '.');
 export default function ContractDetail() {
   const { id } = useParams();
   const nav = useNavigate();
-  const [c, reload] = useFetch(`/contracts/${id}`);
+  const [c, reload, error] = useFetch(`/contracts/${id}`);
   const [modal, setModal] = useState(null); // edit | tenant | renew | moveout
 
+  if (error) {
+    return error.status === 404
+      ? <NotFound title="계약을 찾을 수 없습니다">지워진 계약이거나 주소가 잘못됐어요.</NotFound>
+      : <NotFound title="계약을 불러오지 못했습니다">서버가 켜져 있는지 확인한 뒤 새로 고쳐 주세요.</NotFound>;
+  }
   if (!c) return null;
   const t = c.tenant;
   const active = c.status === 'active';

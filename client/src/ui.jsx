@@ -3,14 +3,31 @@ import { Link } from 'react-router-dom';
 import { api } from './api.js';
 import { DateInput, Popover as PopoverBox } from './components/Pickers.jsx';
 
+// [데이터, 다시 읽기, 오류]를 돌려준다. 조회 실패는 alert 대신 오류로 넘겨서 화면이 안내하게 한다
 export function useFetch(url, deps = []) {
   const [data, setData] = useState(null);
+  const [error, setError] = useState(null);
   const reload = useCallback(() => {
     if (!url) return;
-    api.get(url).then(setData).catch(() => {});
+    api.getQuiet(url).then((d) => { setData(d); setError(null); }).catch(setError);
   }, [url]);
   useEffect(reload, [reload, ...deps]);
-  return [data, reload];
+  return [data, reload, error];
+}
+
+/** 없는 주소이거나 찾는 자료가 없을 때 */
+export function NotFound({ title = '페이지를 찾을 수 없습니다', children = '주소가 바뀌었거나 지워진 자료일 수 있어요.' }) {
+  return (
+    <div className="page">
+      <div className="section">
+        <Empty>
+          <b className="notfound-title">{title}</b>
+          {children}
+          <Link className="notfound-link" to="/">홈으로 가기</Link>
+        </Empty>
+      </div>
+    </div>
+  );
 }
 
 /* ---------- 금액: 숫자는 진하게, 단위는 작고 옅게 ---------- */
