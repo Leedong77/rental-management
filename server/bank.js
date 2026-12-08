@@ -1,7 +1,11 @@
 // 은행 거래내역 엑셀(.xls/.xlsx/.csv) → 입금 거래 목록
 // 은행마다 양식이 달라서, 칸 제목(거래일시/입금액/잔액 등)을 찾아 자동으로 인식한다.
 import XLSX from 'xlsx';
+import * as cptable from 'xlsx/dist/cpexcel.full.mjs';
 import crypto from 'node:crypto';
+
+// 구형 .xls(EUC-KR, 코드페이지 949)의 한글을 읽으려면 코드페이지 표를 직접 넣어 줘야 한다
+XLSX.set_cptable(cptable);
 
 const DATE_H = /(거래일시|거래일자|거래일|일자|일시|날짜)/;
 const DEPOSIT_H = /(입금액|입금금액|맡기신금액|입금\(원\)|^입금$|받은금액)/;
