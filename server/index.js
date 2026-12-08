@@ -43,6 +43,18 @@ const run = (sql, ...p) => db.prepare(sql).run(...safe(p));
 const nn = (v) => (v === undefined || v === '' ? null : v);
 const num = (v) => (v === undefined || v === null || v === '' ? 0 : Number(v));
 const pick = (body, keys) => keys.map((k) => nn(body[k]));
+// 여러 번 쓰는 작업을 한 트랜잭션으로 묶는다. 중간에 실패하면 전부 되돌리고 오류를 다시 던진다
+function tx(fn) {
+  db.exec('BEGIN');
+  try {
+    const result = fn();
+    db.exec('COMMIT');
+    return result;
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
+}
 
 function crud(table, fields, { numeric = [] } = {}) {
   const r = express.Router();
@@ -155,6 +167,7 @@ const C_FIELDS = ['unit_id', 'tenant_id', 'start_date', 'end_date', 'deposit', '
   'vat_included', 'tax_invoice', 'payer_name'];
 const C_NUM = ['deposit', 'rent', 'mgmt_fee', 'pay_day', 'vat_included', 'tax_invoice'];
 const isDate = (s) => /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(String(s || ''));
+const isMonth = (s) => /^[0-9]{4}-(0[1-9]|1[0-2])$/.test(String(s || ''));
 /** 계약 입력값 검사. 문제가 있으면 오류 문장, 없으면 null */
 function contractProblem(c, { exceptId = 0, status = 'active' } = {}) {
   if (!c.unit_id || !get('SELECT 1 FROM units WHERE id=?', c.unit_id)) return '호실을 선택하세요';
@@ -218,19 +231,14 @@ app.post('/api/contracts/:id/renew', (req, res) => {
   if (cur.status !== 'active') return res.status(400).json({ error: '계약 중인 계약만 연장할 수 있습니다' });
   const start = nextDay(cur.end_date);
   if (!isDate(end_date) || end_date < start) return res.status(400).json({ error: `새 종료일은 ${start} 이후여야 합니다` });
-  db.exec('BEGIN');
-  try {
+  const id = tx(() => {
     run(`UPDATE contracts SET status='ended' WHERE id=?`, cur.id);
-    const id = run(
+    return run(
       `INSERT INTO contracts (${C_FIELDS.join(',')}, status) VALUES (${C_FIELDS.map(() => '?').join(',')}, 'active')`,
       ...C_FIELDS.map((f) => ({ start_date: start, end_date, deposit: num(deposit), rent: num(rent), mgmt_fee: num(mgmt_fee) }[f] ?? cur[f]))
     ).lastInsertRowid;
-    db.exec('COMMIT');
-    res.json(get('SELECT * FROM contracts WHERE id=?', id));
-  } catch (e) {
-    db.exec('ROLLBACK');
-    throw e;
-  }
+  });
+  res.json(get('SELECT * FROM contracts WHERE id=?', id));
 });
 
 // ---------- leases (임차인 + 계약 묶음) ----------
@@ -252,20 +260,20 @@ app.post('/api/leases', (req, res) => {
   const p = contractProblem(contract, { status });
   if (p) return res.status(400).json({ error: p });
   if (tenant_id && !get('SELECT 1 FROM tenants WHERE id=?', tenant_id)) return res.status(400).json({ error: '임차인을 찾을 수 없습니다' });
-  db.exec('BEGIN');
   try {
-    let tid = tenant_id;
-    if (!tid) {
-      if (!String(tenant.name || '').trim()) throw new Error('임차인 이름을 입력하세요');
-      tid = run(`INSERT INTO tenants (${T_FIELDS.join(',')}) VALUES (${T_FIELDS.map(() => '?').join(',')})`,
-        ...T_FIELDS.map((f) => nn(tenant[f]))).lastInsertRowid;
-    }
-    const v = C_FIELDS.map((f) => (f === 'tenant_id' ? tid : C_NUM.includes(f) ? num(contract[f]) : nn(contract[f])));
-    const cid = run(`INSERT INTO contracts (${C_FIELDS.join(',')}, status) VALUES (${C_FIELDS.map(() => '?').join(',')}, ?)`, ...v, status).lastInsertRowid;
-    db.exec('COMMIT');
-    res.json({ id: cid, tenant_id: tid });
+    const created = tx(() => {
+      let tid = tenant_id;
+      if (!tid) {
+        if (!String(tenant.name || '').trim()) throw new Error('임차인 이름을 입력하세요');
+        tid = run(`INSERT INTO tenants (${T_FIELDS.join(',')}) VALUES (${T_FIELDS.map(() => '?').join(',')})`,
+          ...T_FIELDS.map((f) => nn(tenant[f]))).lastInsertRowid;
+      }
+      const v = C_FIELDS.map((f) => (f === 'tenant_id' ? tid : C_NUM.includes(f) ? num(contract[f]) : nn(contract[f])));
+      const cid = run(`INSERT INTO contracts (${C_FIELDS.join(',')}, status) VALUES (${C_FIELDS.map(() => '?').join(',')}, ?)`, ...v, status).lastInsertRowid;
+      return { id: cid, tenant_id: tid };
+    });
+    res.json(created);
   } catch (e) {
-    db.exec('ROLLBACK');
     res.status(400).json({ error: e.message });
   }
 });
@@ -349,14 +357,26 @@ app.get('/api/payments/summary', (req, res) => {
     tenants: [...byContract.values()].sort((a, b) => b.owed - a.owed || a.building_name.localeCompare(b.building_name) || a.unit_name.localeCompare(b.unit_name)),
   });
 });
+// 청구액·받은 금액을 직접 고친다 (수정, 전액 완납 처리, 0원으로 되돌리기)
+// 받은 금액은 입금 기록(bank_transactions)의 합계와 같아야 하므로, 같은 트랜잭션에서 입금 기록도 맞춘다
 app.put('/api/payments', (req, res) => {
-  const { contract_id, month, amount_due, amount_paid, paid_date, memo } = req.body;
-  run(
-    `INSERT INTO payments (contract_id, month, amount_due, amount_paid, paid_date, memo) VALUES (?,?,?,?,?,?)
-     ON CONFLICT(contract_id, month) DO UPDATE SET amount_due=excluded.amount_due, amount_paid=excluded.amount_paid,
-       paid_date=excluded.paid_date, memo=excluded.memo`,
-    contract_id, month, num(amount_due), num(amount_paid), nn(paid_date), nn(memo)
-  );
+  const { contract_id, month, memo } = req.body;
+  const due = num(req.body.amount_due);
+  const paid = num(req.body.amount_paid);
+  const paidDate = nn(req.body.paid_date);
+  if (!get('SELECT 1 FROM contracts WHERE id=?', contract_id)) return res.status(404).json({ error: '계약을 찾을 수 없습니다' });
+  if (!isMonth(month)) return res.status(400).json({ error: '몇 월분인지 선택하세요' });
+  if (!(due >= 0) || !(paid >= 0)) return res.status(400).json({ error: '금액은 0 이상이어야 합니다' });
+  if (paidDate && !isDate(paidDate)) return res.status(400).json({ error: '입금일을 다시 선택하세요' });
+  tx(() => {
+    run(
+      `INSERT INTO payments (contract_id, month, amount_due, amount_paid, paid_date, memo) VALUES (?,?,?,?,?,?)
+       ON CONFLICT(contract_id, month) DO UPDATE SET amount_due=excluded.amount_due, amount_paid=excluded.amount_paid,
+         paid_date=excluded.paid_date, memo=excluded.memo`,
+      contract_id, month, due, paid, paidDate, nn(memo)
+    );
+    syncPaymentLog(contract_id, month, paid, paidDate);
+  });
   res.json(get('SELECT * FROM payments WHERE contract_id=? AND month=?', contract_id, month));
 });
 
@@ -379,16 +399,19 @@ app.put('/api/moveouts/:contractId', (req, res) => {
   if (!c) return res.status(404).json({ error: '계약을 찾을 수 없습니다' });
   if (!isDate(b.moveout_date)) return res.status(400).json({ error: '퇴실일을 입력하세요' });
   if (b.moveout_date < c.start_date) return res.status(400).json({ error: '퇴실일이 계약 시작일보다 빠릅니다' });
-  run(
-    `INSERT INTO moveouts (contract_id, moveout_date, checklist, deduction, deduction_detail, refund_amount, refunded_date, memo)
-     VALUES (?,?,?,?,?,?,?,?)
-     ON CONFLICT(contract_id) DO UPDATE SET moveout_date=excluded.moveout_date, checklist=excluded.checklist,
-       deduction=excluded.deduction, deduction_detail=excluded.deduction_detail, refund_amount=excluded.refund_amount,
-       refunded_date=excluded.refunded_date, memo=excluded.memo`,
-    cid, b.moveout_date, JSON.stringify(b.checklist || {}), num(b.deduction), nn(b.deduction_detail),
-    num(b.refund_amount), nn(b.refunded_date), nn(b.memo)
-  );
-  run(`UPDATE contracts SET status='ended' WHERE id=?`, cid);
+  // 퇴실 기록과 계약 종료는 함께 저장되거나 함께 취소되어야 한다
+  tx(() => {
+    run(
+      `INSERT INTO moveouts (contract_id, moveout_date, checklist, deduction, deduction_detail, refund_amount, refunded_date, memo)
+       VALUES (?,?,?,?,?,?,?,?)
+       ON CONFLICT(contract_id) DO UPDATE SET moveout_date=excluded.moveout_date, checklist=excluded.checklist,
+         deduction=excluded.deduction, deduction_detail=excluded.deduction_detail, refund_amount=excluded.refund_amount,
+         refunded_date=excluded.refunded_date, memo=excluded.memo`,
+      cid, b.moveout_date, JSON.stringify(b.checklist || {}), num(b.deduction), nn(b.deduction_detail),
+      num(b.refund_amount), nn(b.refunded_date), nn(b.memo)
+    );
+    run(`UPDATE contracts SET status='ended' WHERE id=?`, cid);
+  });
   res.json({ ok: true });
 });
 app.delete('/api/moveouts/:contractId', (req, res) => {
@@ -396,8 +419,10 @@ app.delete('/api/moveouts/:contractId', (req, res) => {
   const c = get('SELECT * FROM contracts WHERE id=?', req.params.contractId);
   if (!c) return res.status(404).json({ error: '계약을 찾을 수 없습니다' });
   if (overlapProblem(c.unit_id, c.start_date, '9999-12-31', c.id)) return res.status(400).json({ error: '이 호실에 이후 계약이 있어 퇴실을 취소할 수 없습니다' });
-  run('DELETE FROM moveouts WHERE contract_id=?', req.params.contractId);
-  run(`UPDATE contracts SET status='active' WHERE id=?`, req.params.contractId);
+  tx(() => {
+    run('DELETE FROM moveouts WHERE contract_id=?', req.params.contractId);
+    run(`UPDATE contracts SET status='active' WHERE id=?`, req.params.contractId);
+  });
   res.json({ ok: true });
 });
 
@@ -517,7 +542,9 @@ app.put('/api/tax-invoices', (req, res) => {
 app.post('/api/tax-invoices/bulk', (req, res) => {
   const { month, issue_date, contract_ids = [] } = req.body;
   const rows = taxRows(month).filter((r) => contract_ids.includes(r.contract_id) && !r.issued);
-  for (const r of rows) upsertInvoice({ ...r, month, issue_date });
+  tx(() => {
+    for (const r of rows) upsertInvoice({ ...r, month, issue_date });
+  });
   res.json({ ok: true, count: rows.length });
 });
 // ---------- 홈택스 발급목록 엑셀 ----------
@@ -607,8 +634,7 @@ app.post('/api/tax-invoices/import', (req, res) => {
   const inInvoices = db.prepare('SELECT contract_id FROM tax_invoices WHERE approval_no=?');
   let imported = 0, archived = 0;
   const skipped = [];
-  db.exec('BEGIN');
-  try {
+  tx(() => {
     for (const r of rows) {
       if (!r.approval_no || !r.issue_date) continue;
       const already = inInvoices.get(r.approval_no); // 이미 계산서 기록에 있는 승인번호
@@ -628,11 +654,7 @@ app.post('/api/tax-invoices/import', (req, res) => {
         else skipped.push(r.approval_no);
       }
     }
-    db.exec('COMMIT');
-  } catch (e) {
-    db.exec('ROLLBACK');
-    throw e;
-  }
+  });
   res.json({ ok: true, imported, archived, skipped });
 });
 
@@ -655,18 +677,13 @@ app.post('/api/hometax-records/relink', (req, res) => {
   const contracts = contractIndex();
   const recs = all('SELECT * FROM hometax_records WHERE contract_id IS NULL');
   let linked = 0;
-  db.exec('BEGIN');
-  try {
+  tx(() => {
     for (const rec of recs) {
       const m = matchInvoice(rec, contracts);
       if (!m.contract_id || m.status === 'conflict' || m.warnings.some((w) => w.startsWith('수정'))) continue;
       if (linkInvoice({ ...rec, ...m })) linked++;
     }
-    db.exec('COMMIT');
-  } catch (e) {
-    db.exec('ROLLBACK');
-    throw e;
-  }
+  });
   res.json({ ok: true, checked: recs.length, linked });
 });
 
@@ -675,8 +692,8 @@ app.post('/api/hometax-records/:id/link', (req, res) => {
   const rec = get('SELECT * FROM hometax_records WHERE id=?', req.params.id);
   if (!rec) return res.status(404).json({ error: '없음' });
   const month = req.body.month || rec.month;
-  if (!linkInvoice({ ...rec, contract_id: Number(req.body.contract_id), month }))
-    return res.status(400).json({ error: '그 달에 이미 다른 승인번호의 발행 기록이 있습니다' });
+  const linked = tx(() => linkInvoice({ ...rec, contract_id: Number(req.body.contract_id), month }));
+  if (!linked) return res.status(400).json({ error: '그 달에 이미 다른 승인번호의 발행 기록이 있습니다' });
   res.json({ ok: true });
 });
 
@@ -687,13 +704,15 @@ app.post('/api/tax-invoices/:id/file', upload.single('file'), (req, res) => {
      JOIN units u ON u.id=c.unit_id WHERE i.id=?`, req.params.id);
   if (!inv || !req.file) return res.status(400).json({ error: '세금계산서 또는 파일이 없습니다' });
   const original = fixName(req.file.originalname);
-  const info = run(
-    `INSERT INTO documents (title, category, building_id, unit_id, tenant_id, contract_id, original_name, stored_name, mime, size)
-     VALUES (?,?,?,?,?,?,?,?,?,?)`,
-    `${inv.month} 세금계산서`, '세금계산서', inv.building_id, inv.unit_id, inv.tenant_id, inv.contract_id,
-    original, req.file.filename, req.file.mimetype, req.file.size
-  );
-  run('UPDATE tax_invoices SET document_id=? WHERE id=?', info.lastInsertRowid, inv.id);
+  tx(() => {
+    const info = run(
+      `INSERT INTO documents (title, category, building_id, unit_id, tenant_id, contract_id, original_name, stored_name, mime, size)
+       VALUES (?,?,?,?,?,?,?,?,?,?)`,
+      `${inv.month} 세금계산서`, '세금계산서', inv.building_id, inv.unit_id, inv.tenant_id, inv.contract_id,
+      original, req.file.filename, req.file.mimetype, req.file.size
+    );
+    run('UPDATE tax_invoices SET document_id=? WHERE id=?', info.lastInsertRowid, inv.id);
+  });
   res.json({ ok: true });
 });
 app.delete('/api/tax-invoices/:id', (req, res) => {
@@ -773,8 +792,7 @@ app.post('/api/bank/import', (req, res) => {
   const { rows = [], bank } = req.body;
   let imported = 0;
   const exists = db.prepare('SELECT 1 FROM bank_transactions WHERE hash=?');
-  db.exec('BEGIN');
-  try {
+  tx(() => {
     for (const r of rows) {
       if (!r.contract_id || !r.month || exists.get(r.hash)) continue;
       run(
@@ -784,13 +802,31 @@ app.post('/api/bank/import', (req, res) => {
       applyPayment(r.contract_id, r.month, num(r.amount), r.tx_date);
       imported++;
     }
-    db.exec('COMMIT');
-  } catch (e) {
-    db.exec('ROLLBACK');
-    throw e;
-  }
+  });
   res.json({ ok: true, imported });
 });
+
+// "직접 입력" 입금 기록 한 줄. 은행 엑셀에서 온 것과 구분하려고 hash를 manual-로 시작하게 한다
+function insertManualTx(contractId, month, amount, date, description) {
+  run(
+    `INSERT INTO bank_transactions (tx_date, amount, description, balance, bank, hash, contract_id, month) VALUES (?,?,?,?,?,?,?,?)`,
+    date, amount, description, null, '직접 입력', 'manual-' + crypto.randomUUID(), contractId, month
+  );
+}
+
+// 받은 금액을 직접 고쳤을 때 입금 기록의 합계를 그 금액에 맞춘다
+//  - 0원으로 되돌리면 그 달 입금 기록을 모두 지운다. 은행 엑셀에서 온 기록도 지우므로 같은 파일을 다시 올리면 다시 들어온다
+//    (기록을 남겨 두면 중복으로 걸러져서 되돌린 입금을 다시 넣을 방법이 없었다)
+//  - 그 밖에는 차액만큼 "직접 입력" 한 줄을 남긴다. 줄였으면 음수로 남고, 그 줄을 취소하면 원래 금액으로 돌아간다
+function syncPaymentLog(contractId, month, paid, date) {
+  if (paid === 0) {
+    run('DELETE FROM bank_transactions WHERE contract_id=? AND month=?', contractId, month);
+    return;
+  }
+  const logged = get('SELECT COALESCE(SUM(amount), 0) total FROM bank_transactions WHERE contract_id=? AND month=?', contractId, month).total;
+  const diff = paid - logged;
+  if (diff !== 0) insertManualTx(contractId, month, diff, date || today(), '금액 직접 수정');
+}
 
 function applyPayment(contractId, month, delta, date) {
   const c = get('SELECT rent, mgmt_fee FROM contracts WHERE id=?', contractId);
@@ -810,21 +846,13 @@ app.post('/api/payments/manual', (req, res) => {
   const { contract_id, month, amount, paid_date, memo } = req.body;
   const c = get('SELECT * FROM contracts WHERE id=?', contract_id);
   if (!c) return res.status(400).json({ error: '임차인을 선택하세요' });
-  if (!/^\d{4}-\d{2}$/.test(String(month || ''))) return res.status(400).json({ error: '몇 월분인지 선택하세요' });
+  if (!isMonth(month)) return res.status(400).json({ error: '몇 월분인지 선택하세요' });
   if (!(num(amount) > 0)) return res.status(400).json({ error: '금액을 입력하세요' });
   if (!isDate(paid_date)) return res.status(400).json({ error: '입금일을 선택하세요' });
-  db.exec('BEGIN');
-  try {
-    run(
-      `INSERT INTO bank_transactions (tx_date, amount, description, balance, bank, hash, contract_id, month) VALUES (?,?,?,?,?,?,?,?)`,
-      paid_date, num(amount), nn(memo) || '직접 입력', null, '직접 입력', 'manual-' + crypto.randomUUID(), c.id, month
-    );
+  tx(() => {
+    insertManualTx(c.id, month, num(amount), paid_date, nn(memo) || '직접 입력');
     applyPayment(c.id, month, num(amount), paid_date);
-    db.exec('COMMIT');
-  } catch (e) {
-    db.exec('ROLLBACK');
-    throw e;
-  }
+  });
   res.json(get('SELECT * FROM payments WHERE contract_id=? AND month=?', c.id, month));
 });
 
@@ -840,8 +868,10 @@ app.get('/api/bank/transactions', (req, res) => {
 app.delete('/api/bank/transactions/:id', (req, res) => {
   const bt = get('SELECT * FROM bank_transactions WHERE id=?', req.params.id);
   if (bt) {
-    if (bt.contract_id) applyPayment(bt.contract_id, bt.month, -bt.amount, bt.tx_date);
-    run('DELETE FROM bank_transactions WHERE id=?', bt.id);
+    tx(() => {
+      if (bt.contract_id) applyPayment(bt.contract_id, bt.month, -bt.amount, bt.tx_date);
+      run('DELETE FROM bank_transactions WHERE id=?', bt.id);
+    });
   }
   res.json({ ok: true });
 });

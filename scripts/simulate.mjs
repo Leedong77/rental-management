@@ -290,7 +290,7 @@ check('원래 발행 기록은 남고 "수정 있음" 표시', jun?.issued && ju
 
 // --- 월세 직접 입력 (은행 파일 없이)
 const paidOf = async (m, cid) => (await get(`/payments?month=${m}`)).list.find((r) => r.contract_id === cid)?.amount_paid ?? 0;
-const beforeManual = await paidOf('2027-06', RN.id === undefined ? R.id : R.id);
+const beforeManual = await paidOf('2027-06', R.id);
 check('직접 입력: 임차인 없으면 거절', (await post('/payments/manual', { month: '2027-06', amount: 1000, paid_date: '2027-06-05' })).status === 400);
 check('직접 입력: 금액 0 거절', (await post('/payments/manual', { contract_id: R.id, month: '2027-06', amount: 0, paid_date: '2027-06-05' })).status === 400);
 check('직접 입력: 날짜 없으면 거절', (await post('/payments/manual', { contract_id: R.id, month: '2027-06', amount: 1000 })).status === 400);
@@ -303,6 +303,35 @@ await del(`/bank/transactions/${logs[0].id}`);
 check('직접 입력 취소하면 그만큼 빠짐', (await paidOf('2027-06', R.id)) === beforeManual + 1200000 - logs[0].amount);
 await post('/payments/manual', { contract_id: R.id, month: '2027-05', amount: 1200000, paid_date: '2027-06-10' });
 check('늦게 낸 지난달 월세는 지난달에 반영', (await paidOf('2027-05', R.id)) === 1200000);
+
+// --- 받은 금액을 직접 고치면 입금 기록(합계)도 같이 맞아야 함
+const logOf = async (month, id) => (await get(`/bank/transactions?month=${month}`)).list.filter((t) => t.contract_id === id);
+const logSum = async (month, id) => (await logOf(month, id)).reduce((s, t) => s + t.amount, 0);
+const SM = '2027-07';
+const bankCsv = '﻿거래일시,출금금액,입금금액,잔액,거래내용,거래기록사항\n2027-07-03 10:00,0,"1,200,000",9,인터넷,연장상회\n';
+let sb = await upload('/bank/parse', [['s.csv', bankCsv]]);
+await post('/bank/import', { bank: '농협', rows: sb.rows.map((r) => ({ ...r, contract_id: R.id, month: SM })) });
+check('은행 입금 1건 반영', (await paidOf(SM, R.id)) === 1200000 && (await logSum(SM, R.id)) === 1200000, `${await paidOf(SM, R.id)} / ${await logSum(SM, R.id)}`);
+await put('/payments', { contract_id: R.id, month: SM, amount_due: 1200000, amount_paid: 1000000, paid_date: '2027-07-03' });
+check('받은 금액을 줄이면 입금 기록 합계도 같이 줄어듦', (await logSum(SM, R.id)) === 1000000, await logSum(SM, R.id));
+check('줄인 차액은 "직접 입력" 음수 한 줄로 남음', (await logOf(SM, R.id)).some((t) => t.bank === '직접 입력' && t.amount === -200000));
+await put('/payments', { contract_id: R.id, month: SM, amount_due: 1200000, amount_paid: 0, paid_date: null });
+check('0원으로 되돌리면 그 달 입금 기록도 지워짐', (await paidOf(SM, R.id)) === 0 && (await logOf(SM, R.id)).length === 0, JSON.stringify(await logOf(SM, R.id)));
+sb = await upload('/bank/parse', [['s.csv', bankCsv]]);
+check('되돌린 뒤 같은 엑셀은 중복으로 걸러지지 않음', sb.rows.length === 1 && sb.rows[0].duplicate === false, JSON.stringify(sb.rows.map((r) => r.duplicate)));
+await post('/bank/import', { bank: '농협', rows: sb.rows.map((r) => ({ ...r, contract_id: R.id, month: SM })) });
+check('같은 엑셀을 다시 올리면 입금이 다시 들어옴', (await paidOf(SM, R.id)) === 1200000 && (await logSum(SM, R.id)) === 1200000);
+await put('/payments', { contract_id: R.id, month: '2027-08', amount_due: 1200000, amount_paid: 1200000, paid_date: '2027-08-05' });
+const quick = await logOf('2027-08', R.id);
+check('전액 완납 처리는 "직접 입력" 기록으로 남음', quick.length === 1 && quick[0].bank === '직접 입력' && quick[0].amount === 1200000, JSON.stringify(quick));
+await del(`/bank/transactions/${quick[0].id}`);
+check('그 기록을 취소하면 다시 미납', (await paidOf('2027-08', R.id)) === 0);
+await put('/payments', { contract_id: R.id, month: '2027-08', amount_due: 1300000, amount_paid: 0, paid_date: null, memo: '청구액만 변경' });
+check('청구액만 바꾸면 입금 기록은 그대로', (await logOf('2027-08', R.id)).length === 0);
+check('수납 수정: 없는 계약 404', (await put('/payments', { contract_id: 99999, month: SM, amount_due: 1, amount_paid: 1 })).status === 404);
+check('수납 수정: 월 형식 틀리면 400', (await put('/payments', { contract_id: R.id, month: '2027-13', amount_due: 1, amount_paid: 1 })).status === 400);
+check('수납 수정: 음수 금액 400', (await put('/payments', { contract_id: R.id, month: SM, amount_due: 1200000, amount_paid: -5 })).status === 400);
+check('거절된 수정은 아무것도 바꾸지 않음', (await paidOf(SM, R.id)) === 1200000 && (await logSum(SM, R.id)) === 1200000);
 
 server.kill();
 console.log(`\n통과 ${pass} / 실패 ${fail}`);
