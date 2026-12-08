@@ -33,6 +33,12 @@ app.use((req, res, next) => {
   next();
 });
 
+// 브라우저가 파일 내용을 보고 종류를 추측해 실행하지 못하게 한다 (올린 파일을 스크립트로 해석하는 것 방지)
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  next();
+});
+
 app.use(express.json());
 
 // ---------- API ----------

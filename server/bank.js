@@ -1,7 +1,11 @@
 // 은행 거래내역 엑셀(.xls/.xlsx/.csv) → 입금 거래 목록
 // 은행마다 양식이 달라서, 칸 제목(거래일시/입금액/잔액 등)을 찾아 자동으로 인식한다.
 import XLSX from 'xlsx';
+import * as cptable from 'xlsx/dist/cpexcel.full.mjs';
 import crypto from 'node:crypto';
+
+// 구형 .xls(EUC-KR, 코드페이지 949)의 한글을 읽으려면 코드페이지 표를 직접 넣어 줘야 한다
+XLSX.set_cptable(cptable);
 
 const DATE_H = /(거래일시|거래일자|거래일|일자|일시|날짜)/;
 const DEPOSIT_H = /(입금액|입금금액|맡기신금액|입금\(원\)|^입금$|받은금액)/;
@@ -84,6 +88,7 @@ function parseRows(rows) {
     .filter((i) => ![dateCol, timeCol, depCol, amtCol, typeCol, balCol].includes(i) && !WITHDRAW_H.test(head[i]) && !SKIP_H.test(head[i]));
 
   const out = [];
+  const sameRows = new Map(); // 내용이 완전히 같은 줄이 이 파일에서 몇 번째인지
   for (const r of rows.slice(hi + 1)) {
     let amount;
     if (depCol >= 0) {
@@ -103,7 +108,13 @@ function parseRows(rows) {
     const balance = balCol >= 0 ? toNumber(r[balCol]) : null;
     const rawDate = String(r[dateCol] instanceof Date ? r[dateCol].toISOString() : r[dateCol]);
     const time = timeCol >= 0 ? String(r[timeCol] ?? '') : '';
-    const hash = crypto.createHash('sha1').update([rawDate, time, amount, description, balance].join('|')).digest('hex');
+    // 잔액·시간 칸이 없는 양식에서는 같은 날 같은 금액을 두 번 입금하면 두 줄이 완전히 같다.
+    // 그대로 해시하면 하나로 합쳐지므로, 같은 줄의 두 번째부터는 순번을 붙여 서로 다른 입금으로 본다.
+    // (첫 번째 줄의 해시는 전과 같아서, 이미 가져온 기록과의 중복 확인은 그대로 동작한다)
+    const base = crypto.createHash('sha1').update([rawDate, time, amount, description, balance].join('|')).digest('hex');
+    const nth = (sameRows.get(base) || 0) + 1;
+    sameRows.set(base, nth);
+    const hash = nth === 1 ? base : `${base}-${nth}`;
     out.push({ tx_date: date, amount, description, balance, hash });
   }
   return out;

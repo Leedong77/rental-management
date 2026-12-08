@@ -39,11 +39,15 @@ router.post('/api/documents', upload.array('files'), (req, res) => {
   }
   res.json({ ok: true, ids: out });
 });
+const INLINE_OK = new Set(['.pdf', '.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp']);
+
 router.get('/api/documents/:id/download', (req, res) => {
   const d = get('SELECT * FROM documents WHERE id=?', req.params.id);
   if (!d) return res.status(404).send('Not found');
   const p = path.join(UPLOAD_DIR, d.stored_name);
-  if (req.query.inline) {
+  // 브라우저에서 바로 여는 것은 사진과 PDF만 허용한다.
+  // .html·.svg 같은 파일을 같은 주소에서 열면 그 안의 스크립트가 장부 API를 부를 수 있어서, 나머지는 내려받기로 보낸다
+  if (req.query.inline && INLINE_OK.has(path.extname(d.stored_name).toLowerCase())) {
     res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(d.original_name)}`);
     return res.sendFile(p);
   }
