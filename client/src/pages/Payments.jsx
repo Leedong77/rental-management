@@ -27,7 +27,7 @@ function PayEdit({ r, month, onClose, onSaved }) {
   return (
     <Modal title="수납 수정" sub={`${tenantLabel(r)} · ${Number(month.slice(5))}월분`} onClose={onClose}>
       <form className="form" onSubmit={submit}>
-        <div className="callout">이번 달만 청구액이 다르거나, 입금 내용을 바로잡을 때 써요. 새로 받은 돈은 "입금 입력"이 편해요.</div>
+        <div className="callout">이번 달만 청구액이 다르거나, 입금 내용을 바로잡을 때 써요. 받은 금액을 바꾸면 차액이 입금 기록에 "직접 입력"으로 남아요. 새로 받은 돈은 "입금 입력"이 편해요.</div>
         <div className="form-grid">
           <label className="field"><span className="field-label">청구액</span><MoneyInput value={v.amount_due} onChange={(x) => set('amount_due', x)} /></label>
           <label className="field"><span className="field-label">받은 금액</span><MoneyInput value={v.amount_paid} onChange={(x) => set('amount_paid', x)} /></label>
@@ -55,7 +55,8 @@ function Row({ r, month, onSaved, onManual, onEdit }) {
     onSaved();
   }
   const quickPay = () => save({ amount_due: r.amount_due, amount_paid: r.amount_due, paid_date: todayStr(), memo: r.memo });
-  const unpay = () => confirm(`${tenantLabel(r)} ${Number(month.slice(5))}월 입금 기록을 0원으로 되돌릴까요?`) && save({ amount_due: r.amount_due, amount_paid: 0, paid_date: null, memo: r.memo });
+  const unpay = () => confirm(`${tenantLabel(r)} ${Number(month.slice(5))}월 입금을 0원으로 되돌릴까요?
+이 달 입금 기록도 함께 지워집니다. 은행 엑셀로 넣은 입금은 같은 파일을 다시 올리면 다시 들어옵니다.`) && save({ amount_due: r.amount_due, amount_paid: 0, paid_date: null, memo: r.memo });
 
   // 납부일 아래 작은 안내: 며칠 남았는지 / 며칠 지났는지
   const [y, mm] = month.split('-').map(Number);
@@ -282,7 +283,7 @@ export default function Payments() {
       </>)}
 
       {editing && (
-        <PayEdit r={editing} month={month} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); reload(); }} />
+        <PayEdit r={editing} month={month} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); reload(); reloadTx(); }} />
       )}
       {manual && (
         <ManualPayment
