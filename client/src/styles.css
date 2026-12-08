@@ -634,3 +634,35 @@ select.warn { border-color: #e0c48e; background-color: var(--warn-soft); }
 .year-seg { margin: 0 0 16px 4px; flex-wrap: wrap; }
 .month-link { background: none; border: none; padding: 0; cursor: pointer; font: inherit; font-weight: 650; color: var(--ink); white-space: nowrap; }
 .month-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+/* ------------------------------------------------ 안내 화면 (없는 주소, 없는 자료) */
+.notfound-title { display: block; color: var(--ink); font-size: 16px; margin-bottom: 6px; }
+.notfound-link { display: block; margin-top: 14px; color: var(--accent); font-weight: 600; }
+
+/* ------------------------------------------------ 좁은 화면 (창을 줄였거나 태블릿·휴대폰)
+   옆 메뉴를 위쪽 한 줄로 올리고, 본문은 한 단으로 쌓는다. 넓은 표는 가로로 민다 */
+@media (max-width: 860px) {
+  .layout { flex-direction: column; }
+  .sidebar {
+    position: static; width: auto; height: auto; flex-direction: row; flex-wrap: wrap; align-items: center;
+    gap: 2px 6px; padding: 10px 12px;
+  }
+  .sidebar > div { display: contents; }
+  .brand { display: flex !important; padding: 0 8px 0 4px; }
+  .brand-sub, .install, .nav-group, .sidebar-foot { display: none !important; }
+  .sidebar nav { flex-direction: row; flex-wrap: wrap; }
+  .sidebar nav a { height: 34px; padding: 6px 9px; gap: 6px; font-size: 13.5px; }
+  .nav-badge { margin-left: 2px; }
+  .content { padding: 18px 14px 80px; }
+  .page-head { margin-bottom: 18px; }
+  .page-head h1 { font-size: 24px; }
+  .stats { grid-template-columns: 1fr 1fr; gap: 10px; }
+  .stat { padding: 14px 16px 16px; }
+  .stat-value { font-size: 22px; }
+  .section { padding: 16px 16px 8px; overflow-x: auto; }
+  .section table { min-width: 560px; }
+  .form-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 480px) {
+  .stats { grid-template-columns: 1fr; }
+}
