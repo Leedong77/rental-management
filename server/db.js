@@ -195,4 +195,11 @@ addColumns('contracts', {
   vat_included: 'INTEGER DEFAULT 1', // 월세에 부가세 포함 여부
   tax_invoice: 'INTEGER DEFAULT 1',  // 세금계산서 발행 대상 여부
   payer_name: 'TEXT',                // 통장에 찍히는 입금자명
+  renewed_from: 'INTEGER',           // 연장으로 만든 계약이면, 이어받은 이전 계약의 id
 });
+// 이 컬럼이 생기기 전에 연장한 계약 채우기: 같은 호실·같은 임차인이고 이전 계약 종료일 다음 날 시작한 계약
+db.exec(`UPDATE contracts SET renewed_from = (
+    SELECT p.id FROM contracts p
+    WHERE p.unit_id = contracts.unit_id AND p.tenant_id = contracts.tenant_id AND p.id <> contracts.id
+      AND date(p.end_date, '+1 day') = contracts.start_date LIMIT 1)
+  WHERE renewed_from IS NULL`);

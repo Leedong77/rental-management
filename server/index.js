@@ -56,10 +56,17 @@ function tx(fn) {
   }
 }
 
-function crud(table, fields, { numeric = [] } = {}) {
+// 건물·호실·임차인이 같이 쓰는 등록/수정/삭제
+//  - validate(body): 문제가 있으면 오류 문장, 없으면 null
+//  - label: "찾을 수 없습니다" 안내에 쓰는 이름
+function crud(table, fields, { numeric = [], validate = () => null, label = '자료' } = {}) {
   const r = express.Router();
   const vals = (b) => fields.map((f) => (numeric.includes(f) ? num(b[f]) : nn(b[f])));
+  const exists = (id) => !!get(`SELECT 1 FROM ${table} WHERE id=?`, id);
+  const notFound = (res) => res.status(404).json({ error: `${label}을(를) 찾을 수 없습니다` });
   r.post('/', (req, res) => {
+    const problem = validate(req.body || {});
+    if (problem) return res.status(400).json({ error: problem });
     const info = run(
       `INSERT INTO ${table} (${fields.join(',')}) VALUES (${fields.map(() => '?').join(',')})`,
       ...vals(req.body)
@@ -67,15 +74,20 @@ function crud(table, fields, { numeric = [] } = {}) {
     res.json(get(`SELECT * FROM ${table} WHERE id=?`, info.lastInsertRowid));
   });
   r.put('/:id', (req, res) => {
+    if (!exists(req.params.id)) return notFound(res);
+    const problem = validate(req.body || {});
+    if (problem) return res.status(400).json({ error: problem });
     run(`UPDATE ${table} SET ${fields.map((f) => `${f}=?`).join(',')} WHERE id=?`, ...vals(req.body), req.params.id);
     res.json(get(`SELECT * FROM ${table} WHERE id=?`, req.params.id));
   });
   r.delete('/:id', (req, res) => {
+    if (!exists(req.params.id)) return notFound(res);
     run(`DELETE FROM ${table} WHERE id=?`, req.params.id);
     res.json({ ok: true });
   });
   return r;
 }
+const blank = (v) => !String(v ?? '').trim();
 
 const thisMonth = () => today().slice(0, 7);
 
@@ -88,8 +100,11 @@ const EFF_END = (a) => `CASE WHEN ${a}.status='active' THEN '9999-12-31' ELSE CO
 // 오늘 그 호실에 실제로 들어와 있는 계약
 const OCCUPYING = (a) => `(${a}.start_date <= app_today() AND ${EFF_END(a)} >= app_today())`;
 
+// - 연장으로 이어받은 계약은 이전 계약이 끝나는 달을 다시 세지 않는다 (? 세 개 = 같은 YYYY-MM)
+//   예: 3/20 종료, 3/21부터 연장 → 3월은 이전 계약만, 4월부터 새 계약
 const COVERS = `(substr(c.start_date,1,7) <= ? AND (c.status='active' OR
-  substr(COALESCE((SELECT mo.moveout_date FROM moveouts mo WHERE mo.contract_id=c.id), c.end_date),1,7) >= ?))`;
+  substr(COALESCE((SELECT mo.moveout_date FROM moveouts mo WHERE mo.contract_id=c.id), c.end_date),1,7) >= ?)
+  AND NOT EXISTS (SELECT 1 FROM contracts pc WHERE pc.id=c.renewed_from AND substr(pc.end_date,1,7) = ?))`;
 
 // ---------- buildings ----------
 app.get('/api/buildings', (req, res) => {
@@ -104,7 +119,7 @@ app.use('/api/buildings', crud('buildings', [
   'name', 'address', 'memo',
   'owner_biz_name', 'owner_biz_no', 'owner_ceo', 'owner_address', 'owner_biz_type', 'owner_biz_item', 'owner_email',
   'bank_name', 'bank_account',
-]));
+], { label: '건물', validate: (b) => (blank(b.name) ? '건물 이름을 입력하세요' : null) }));
 
 // ---------- units ----------
 app.get('/api/units', (req, res) => {
@@ -121,7 +136,13 @@ app.get('/api/units', (req, res) => {
       ORDER BY b.name, u.name`)
   );
 });
-app.use('/api/units', crud('units', ['building_id', 'name', 'floor', 'area', 'memo']));
+app.use('/api/units', crud('units', ['building_id', 'name', 'floor', 'area', 'memo'], {
+  label: '호실',
+  validate: (b) => {
+    if (!b.building_id || !get('SELECT 1 FROM buildings WHERE id=?', b.building_id)) return '건물을 선택하세요';
+    return blank(b.name) ? '호실 이름을 입력하세요' : null;
+  },
+}));
 
 // ---------- tenants ----------
 app.get('/api/tenants', (req, res) => {
@@ -135,7 +156,7 @@ app.get('/api/tenants', (req, res) => {
 app.use('/api/tenants', crud('tenants', [
   'name', 'phone', 'birth', 'emergency_contact', 'memo',
   'tenant_type', 'biz_name', 'biz_no', 'ceo_name', 'email', 'biz_address', 'biz_type', 'biz_item',
-]));
+], { label: '임차인', validate: (b) => (blank(b.name) ? '임차인 이름을 입력하세요' : null) }));
 
 // ---------- contracts ----------
 const CONTRACT_SELECT = `SELECT c.*, u.name unit_name, b.name building_name, b.id building_id,
@@ -219,6 +240,8 @@ app.delete('/api/contracts/:id', (req, res) => {
 // 계약 연장(갱신): 새 기간을 새 계약으로 만든다
 //  - 기존 계약은 원래 종료일까지 그대로 끝남 → 연장 전 달은 옛 금액, 연장 후 달은 새 금액으로 계산됨
 //  - 새 계약은 기존 종료일 다음 날부터
+//  - 종료일이 지난 뒤에도 계속 수납하다가 뒤늦게 연장하면, 종료 달 이후의 수납·입금·세금계산서 기록이
+//    이전 계약에 남아 같은 달이 두 계약에 잡힌다. 그 기록을 새 계약으로 옮긴다
 const nextDay = (ymd) => {
   const d = new Date(ymd + 'T00:00:00');
   d.setDate(d.getDate() + 1);
@@ -233,10 +256,16 @@ app.post('/api/contracts/:id/renew', (req, res) => {
   if (!isDate(end_date) || end_date < start) return res.status(400).json({ error: `새 종료일은 ${start} 이후여야 합니다` });
   const id = tx(() => {
     run(`UPDATE contracts SET status='ended' WHERE id=?`, cur.id);
-    return run(
-      `INSERT INTO contracts (${C_FIELDS.join(',')}, status) VALUES (${C_FIELDS.map(() => '?').join(',')}, 'active')`,
-      ...C_FIELDS.map((f) => ({ start_date: start, end_date, deposit: num(deposit), rent: num(rent), mgmt_fee: num(mgmt_fee) }[f] ?? cur[f]))
+    const newId = run(
+      `INSERT INTO contracts (${C_FIELDS.join(',')}, status, renewed_from) VALUES (${C_FIELDS.map(() => '?').join(',')}, 'active', ?)`,
+      ...C_FIELDS.map((f) => ({ start_date: start, end_date, deposit: num(deposit), rent: num(rent), mgmt_fee: num(mgmt_fee) }[f] ?? cur[f])),
+      cur.id
     ).lastInsertRowid;
+    const endMonth = cur.end_date.slice(0, 7);
+    for (const table of ['payments', 'tax_invoices', 'bank_transactions', 'hometax_records']) {
+      run(`UPDATE ${table} SET contract_id=? WHERE contract_id=? AND month > ?`, newId, cur.id, endMonth);
+    }
+    return newId;
   });
   res.json(get('SELECT * FROM contracts WHERE id=?', id));
 });
@@ -290,7 +319,7 @@ function monthRows(month) {
      LEFT JOIN payments p ON p.contract_id=c.id AND p.month=?
      WHERE p.id IS NOT NULL OR ${COVERS}
      ORDER BY b.name, u.name`,
-    month, month, month
+    month, month, month, month
   );
   return rows.map((r) => ({
     ...r,
@@ -506,7 +535,7 @@ function taxRows(month) {
      LEFT JOIN tax_invoices i ON i.contract_id=c.id AND i.month=?
      WHERE i.id IS NOT NULL OR (c.tax_invoice=1 AND ${COVERS})
      ORDER BY b.name, u.name`,
-    month, month, month, month
+    month, month, month, month, month
   );
   return rows.map((r) => {
     const calc = splitVat(r.rent, r.vat_included);
@@ -536,6 +565,10 @@ const upsertInvoice = (b) =>
   );
 
 app.put('/api/tax-invoices', (req, res) => {
+  const { contract_id, month, issue_date } = req.body;
+  if (!get('SELECT 1 FROM contracts WHERE id=?', contract_id)) return res.status(404).json({ error: '계약을 찾을 수 없습니다' });
+  if (!isMonth(month)) return res.status(400).json({ error: '몇 월분인지 선택하세요' });
+  if (issue_date && !isDate(issue_date)) return res.status(400).json({ error: '작성일자를 다시 선택하세요' });
   upsertInvoice(req.body);
   res.json(get('SELECT * FROM tax_invoices WHERE contract_id=? AND month=?', req.body.contract_id, req.body.month));
 });
@@ -953,10 +986,19 @@ app.get('/api/dashboard', (req, res) => {
 // ---------- error / static ----------
 app.use('/api', (err, req, res, next) => {
   const msg = String(err.message || err);
-  // 연결된 자료가 있어 삭제가 막힌 경우는 정상 동작이므로 오류로 기록하지 않음
-  if (msg.includes('FOREIGN KEY')) return res.status(400).json({ error: '연결된 계약이 있어 삭제할 수 없습니다. 먼저 계약을 정리하세요.' });
+  // 제약 조건에 걸린 것은 입력 문제라 400으로 답하고 오류로 기록하지 않는다
+  if (msg.includes('FOREIGN KEY')) {
+    // 삭제가 막힌 경우와, 없는 대상을 가리킨 경우를 구분해서 안내한다
+    return res.status(400).json({
+      error: req.method === 'DELETE'
+        ? '연결된 계약이 있어 삭제할 수 없습니다. 먼저 계약을 정리하세요.'
+        : '연결할 대상을 찾을 수 없습니다. 화면을 새로 고친 뒤 다시 시도하세요.',
+    });
+  }
+  if (/constraint failed/i.test(msg)) return res.status(400).json({ error: '입력값을 확인하세요.' });
+  // 그 밖의 오류는 내용을 서버 로그에만 남기고, 응답에는 싣지 않는다
   console.error(err);
-  res.status(500).json({ error: msg });
+  res.status(500).json({ error: '서버 오류가 발생했습니다. 잠시 뒤 다시 시도하세요.' });
 });
 
 const DIST = path.resolve(__dirname, '..', 'dist');

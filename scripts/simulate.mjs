@@ -333,6 +333,42 @@ check('수납 수정: 월 형식 틀리면 400', (await put('/payments', { contr
 check('수납 수정: 음수 금액 400', (await put('/payments', { contract_id: R.id, month: SM, amount_due: 1200000, amount_paid: -5 })).status === 400);
 check('거절된 수정은 아무것도 바꾸지 않음', (await paidOf(SM, R.id)) === 1200000 && (await logSum(SM, R.id)) === 1200000);
 
+// --- 계약 연장: 같은 달이 이전 계약과 새 계약에 두 번 잡히면 안 됨
+const bR = await post('/buildings', { name: '연장검사빌딩' });
+const ur1 = (await post('/units', { building_id: bR.id, name: '1호' })).id;
+const ur2 = (await post('/units', { building_id: bR.id, name: '2호' })).id;
+const rowsOf = async (m, ids) => (await get(`/payments?month=${m}`)).list.filter((r) => ids.includes(r.contract_id));
+// (1) 종료일이 지난 뒤에도 수납하다가 뒤늦게 연장
+const LA = await post('/leases', { tenant: { name: '늦은연장' }, contract: { unit_id: ur1, start_date: '2026-01-01', end_date: '2026-12-31', rent: 1000000, pay_day: 5 } });
+for (const m of ['2027-01', '2027-02']) await post('/payments/manual', { contract_id: LA.id, month: m, amount: 1000000, paid_date: m + '-05' });
+const LAN = await post(`/contracts/${LA.id}/renew`, { end_date: '2027-12-31', rent: 1100000 });
+let lr = await rowsOf('2027-01', [LA.id, LAN.id]);
+check('늦게 연장해도 지난 달은 한 번만 청구', lr.length === 1 && lr[0].contract_id === LAN.id && lr[0].amount_paid === 1000000, JSON.stringify(lr.map((r) => [r.contract_id, r.amount_due, r.amount_paid])));
+check('그 달 입금 기록도 새 계약으로 옮겨짐', (await logOf('2027-02', LAN.id)).length === 1 && (await logOf('2027-02', LA.id)).length === 0);
+lr = await rowsOf('2026-12', [LA.id, LAN.id]);
+check('종료 달까지는 이전 계약에 그대로', lr.length === 1 && lr[0].contract_id === LA.id, JSON.stringify(lr.map((r) => r.contract_id)));
+// (2) 종료일이 월 중간: 종료 달은 이전 계약만, 다음 달부터 새 계약
+const LB = await post('/leases', { tenant: { name: '월중연장' }, contract: { unit_id: ur2, start_date: '2026-03-21', end_date: '2027-03-20', rent: 500000, pay_day: 25 } });
+const LBN = await post(`/contracts/${LB.id}/renew`, { end_date: '2028-03-20', rent: 550000 });
+lr = await rowsOf('2027-03', [LB.id, LBN.id]);
+check('월 중간 연장: 종료 달은 이전 계약만 청구', lr.length === 1 && lr[0].contract_id === LB.id && lr[0].amount_due === 500000, JSON.stringify(lr.map((r) => [r.contract_id, r.amount_due])));
+lr = await rowsOf('2027-04', [LB.id, LBN.id]);
+check('월 중간 연장: 다음 달부터 새 계약, 새 금액', lr.length === 1 && lr[0].contract_id === LBN.id && lr[0].amount_due === 550000, JSON.stringify(lr.map((r) => [r.contract_id, r.amount_due])));
+
+// --- 입력 검증과 상태 코드
+let bad = await post('/buildings', {});
+check('건물 이름 없으면 400과 안내 문구', bad.status === 400 && /건물 이름/.test(bad.error), JSON.stringify(bad));
+bad = await post('/units', { building_id: 99999, name: 'x' });
+check('없는 건물에 호실 등록은 400 "건물을 선택하세요"', bad.status === 400 && /건물을 선택/.test(bad.error), JSON.stringify(bad));
+check('호실 이름 없으면 400', (await post('/units', { building_id: bR.id, name: ' ' })).status === 400);
+check('임차인 이름 없으면 400', (await post('/tenants', { phone: '010' })).status === 400);
+check('없는 건물 수정은 404', (await put('/buildings/99999', { name: 'x' })).status === 404);
+check('없는 임차인 삭제는 404', (await del('/tenants/99999')).status === 404);
+bad = await del(`/tenants/${LAN.tenant_id}`);
+check('계약이 있는 임차인 삭제는 400 "삭제할 수 없습니다"', bad.status === 400 && /삭제할 수 없습니다/.test(bad.error), JSON.stringify(bad));
+check('세금계산서 수정: 없는 계약 404', (await put('/tax-invoices', { contract_id: 99999, month: '2027-06', supply_amount: 1, vat_amount: 1 })).status === 404);
+check('세금계산서 수정: 월 형식 틀리면 400', (await put('/tax-invoices', { contract_id: LAN.id, month: '2027/06', supply_amount: 1, vat_amount: 1 })).status === 400);
+
 server.kill();
 console.log(`\n통과 ${pass} / 실패 ${fail}`);
 failures.forEach((f) => console.log(f));
