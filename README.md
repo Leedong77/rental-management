@@ -38,7 +38,9 @@
 | 파일 업로드 | multer | 계약서·퇴실 사진 첨부 |
 
 ```
-server/index.js    API (Express) · 홈택스·은행 매칭
+server/index.js    서버 시작, 내 컴퓨터에서 온 요청만 허용, 오류 응답
+server/routes/     기능별 API (건물·호실·임차인 / 계약 / 수납·은행 / 세금계산서·홈택스 / 퇴실 / 서류 / 홈)
+server/sql.js      SQL 실행, 트랜잭션(tx), 공용 등록·수정·삭제, 계약 기간 조건
 server/db.js       표 만들기 (건물·호실·임차인·계약·수납·세금계산서·퇴실·서류 등 11개)
 server/bank.js     은행 거래내역 엑셀 → 입금 목록
 server/hometax.js  홈택스 발급목록 엑셀 → 계산서 목록
