@@ -13,6 +13,7 @@ async function request(method, url, body, { quiet = false } = {}) {
     if (!quiet) alert(msg);
     throw Object.assign(new Error(msg), { status: res.status });
   }
+  if (method !== 'GET') window.dispatchEvent(new Event('ledger:changed'));
   return data;
 }
 

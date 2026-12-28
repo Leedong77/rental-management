@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useNavigate, useParams, Link } from 'react-router-dom';
-import { useFetch, NotFound, PageHead, Section, Stats, Stat, Modal, Form, Empty, Badge, Won, dday, Confirm, RowMenu, payDayLabel } from '../ui.jsx';
+import { useFetch, NotFound, PageHead, Section, Stats, Stat, Modal, Form, Empty, PaymentStatus, paymentDueDate, Badge, Won, dday, Confirm, RowMenu, payDayLabel } from '../ui.jsx';
 import { api, man, todayStr } from '../api.js';
 import { ContractModal, TenantModal, splitVat, tenantLabel } from '../lease.jsx';
 import MoveoutForm from '../components/MoveoutForm.jsx';
@@ -17,7 +17,7 @@ export default function ContractDetail() {
 
   if (error) {
     return error.status === 404
-      ? <NotFound title="계약을 찾을 수 없습니다">지워진 계약이거나 주소가 잘못됐어요.</NotFound>
+      ? <NotFound title="계약을 찾을 수 없습니다">삭제된 계약이거나 잘못된 주소입니다.</NotFound>
       : <NotFound title="계약을 불러오지 못했습니다">서버가 켜져 있는지 확인한 뒤 새로 고쳐 주세요.</NotFound>;
   }
   if (!c) return null;
@@ -111,7 +111,7 @@ export default function ContractDetail() {
             <dt>퇴실일</dt><dd>{dot(c.moveout.moveout_date)}</dd>
             <dt>공제</dt><dd><Won v={c.moveout.deduction} />{c.moveout.deduction_detail && <span className="muted"> · {c.moveout.deduction_detail}</span>}</dd>
             <dt>반환 보증금</dt><dd><Won v={c.moveout.refund_amount} /></dd>
-            <dt>반환일</dt><dd>{c.moveout.refunded_date ? dot(c.moveout.refunded_date) : <Badge tone="amber">반환 대기</Badge>}</dd>
+            <dt>반환일</dt><dd>{c.moveout.refunded_date ? dot(c.moveout.refunded_date) : <Badge tone={c.moveout.moveout_date <= todayStr() ? 'red' : 'amber'}>반환 대기</Badge>}</dd>
           </dl>
           {c.moveout.memo && <div className="note-box"><b>퇴실 특이사항</b>{c.moveout.memo}</div>}
           {c.documents.some((d) => ['퇴실 사진', '퇴실 서류'].includes(d.category)) && (
@@ -130,7 +130,7 @@ export default function ContractDetail() {
                   <tr key={p.id}>
                     <td className="nowrap">{dot(p.month)}</td>
                     <td className="nowrap">{dot(p.paid_date) || <span className="muted">–</span>}</td>
-                    <td>{p.amount_paid >= p.amount_due ? <Badge tone="green">완납</Badge> : p.amount_paid > 0 ? <Badge tone="amber">일부</Badge> : <Badge tone="red">미납</Badge>}</td>
+                    <td><PaymentStatus payment={p} dueDate={paymentDueDate(p.month, c.pay_day)} /></td>
                     <td className="r"><Won v={p.amount_due} /></td>
                     <td className="r"><Won v={p.amount_paid} /></td>
                   </tr>

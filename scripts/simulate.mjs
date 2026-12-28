@@ -100,7 +100,7 @@ check('처음 쓰는 달: 지난달(10월) 미납·미발행이 할 일에 안 �
 check('11/3 미납 = 정형외과 1건', d.unpaid.length === 1 && d.unpaid[0].contract_id === L2.id, JSON.stringify(d.unpaid.map((r) => r.biz_name)));
 check('11/3 할 일에 세금계산서 없음 (말일 27일 전)', !hasTodo(d, /세금계산서/), titles(d).join(' / '));
 check('11/3 세금계산서 배지 0', d.badges.tax === 0);
-check('11/3 납부 예정(5일 이내) 없음', !hasTodo(d, /곧 받을/), titles(d).join(' / '));
+check('11/3 납부 예정(5일 이내) 없음', !hasTodo(d, /월세 납부 예정/), titles(d).join(' / '));
 check('입주 2/4 (11/15 시작 계약은 아직 공실)', d.occupied === 2 && d.units === 4, `${d.occupied}/${d.units}`);
 
 // --- 수납: 직접 완납 → 할 일에서 빠짐
@@ -162,8 +162,8 @@ check('12/2 지난달 세금계산서 미발행 3건 표시', hasTodo(d, /11월 
 check('12/2 지난달 미납(상사) 표시', hasTodo(d, /11월 월세 미납 1건/), titles(d).join(' / '));
 check('12/2 이번달 미납(정형외과 1일) 표시', hasTodo(d, /12월 월세 미납 1건/), titles(d).join(' / '));
 check('12/2 이번달 계산서는 아직 (말일 29일 전)', !hasTodo(d, /12월 세금계산서/));
-check('12/2 만료 임박(카페 12/20) 표시', hasTodo(d, /계약 만료/), titles(d).join(' / '));
-check('12/2 곧 받을 월세(카페 10일 X, 8일 뒤)', !hasTodo(d, /곧 받을/), titles(d).join(' / '));
+check('12/2 만료 임박(카페 12/20) 표시', hasTodo(d, /계약 만료 임박 1건/) && d.badges.contracts === 1, titles(d).join(' / '));
+check('12/2 월세 납부 예정 월세(카페 10일 X, 8일 뒤)', !hasTodo(d, /월세 납부 예정/), titles(d).join(' / '));
 const prevTodo = d.todos.find((t) => /11월 세금계산서/.test(t.title));
 check('지난달 할 일 링크에 달 포함', prevTodo?.to === '/tax-invoices?month=2026-11', prevTodo?.to);
 
@@ -193,6 +193,7 @@ check('퇴실 처리', mo.ok === true, JSON.stringify(mo));
 check('퇴실일 < 시작일 거절', (await put(`/moveouts/${L2.id}`, { moveout_date: '2020-01-01' })).status === 400);
 d = await get('/dashboard');
 check('퇴실 후 101호 공실', d.vacant.some((u) => u.id === U['가나빌딩101호']));
+check('반환 대기 배지 표시', d.badges.refunds > 0);
 check('보증금 반환 할 일 등장', hasTodo(d, /보증금 반환/), titles(d).join(' / '));
 check('12월 수납에 퇴실한 계약 남아있음', (await get('/payments?month=2026-12')).list.some((r) => r.contract_id === L1.id));
 check('1월 수납에는 없음', !(await get('/payments?month=2027-01')).list.some((r) => r.contract_id === L1.id));
@@ -207,6 +208,7 @@ const edited = await put(`/contracts/${L1.id}`, { ...l1, memo: '퇴실 후 메�
 check('종료된 계약 메모 수정 가능 (전에는 막혔음)', edited.memo === '퇴실 후 메모', edited.error);
 check('연장 시 잘못된 날짜 거절', (await post(`/contracts/${L2.id}/renew`, { end_date: '2020-01-01' })).status === 400);
 await put(`/moveouts/${L1.id}`, { moveout_date: '2026-12-20', checklist: {}, deduction: 300000, refund_amount: 29700000, refunded_date: '2026-12-21' });
+check('반환 처리 후 배지 해제', (await get('/dashboard')).badges.refunds === 0);
 check('보증금 반환 기록 후 할 일 사라짐', !hasTodo(await get('/dashboard'), /보증금 반환/));
 
 // --- 삭제 보호
@@ -233,7 +235,7 @@ check('계약 삭제해도 홈택스 원본은 남고 연결만 풀림', after.t
 await startAt('2027-06-10');
 d = await get('/dashboard');
 check('종료일 지난 계약도 퇴실 전까지 수납 대상 (묵시적 갱신)', (await get('/payments?month=2027-06')).list.some((r) => r.contract_id === L2.id));
-check('종료일 지난 계약은 할 일에 "지남"으로', hasTodo(d, /계약 만료 지남/), titles(d).join(' / '));
+check('만료 계약은 임박과 구분해 표시', hasTodo(d, /계약 만료 \d+건/) && d.badges.contracts > 0, titles(d).join(' / '));
 
 // ================================================================ 가상 자료 점검에서 찾은 경우들 (2027년 7월 1일 기준)
 await startAt('2027-07-01');

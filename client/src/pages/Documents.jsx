@@ -43,7 +43,7 @@ export default function Documents() {
       {open && (
         <Modal title="서류 올리기" sub="계약에 묶을 서류는 계약 화면에서 올리면 자동으로 연결됩니다" onClose={() => setOpen(false)}>
           <div className="form-grid">
-            <div className="form-section full">어디에 연결할까요<span>선택 안 해도 됩니다</span></div>
+            <div className="form-section full">연결 대상<span>선택 사항</span></div>
             <label className="field">
               <span className="field-label">건물</span>
               <select value={link.building_id} onChange={(e) => setLink({ ...link, building_id: e.target.value, unit_id: '' })}>

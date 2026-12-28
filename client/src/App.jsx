@@ -81,22 +81,39 @@ function InstallButton() {
 
 export default function App() {
   const loc = useLocation();
+  const [menuOpen, setMenuOpen] = useState(false);
   const [counts, setCounts] = useState({});
   useEffect(() => {
-    api.get('/dashboard').then((d) => setCounts(d.badges)).catch(() => {});
+    let revision = 0;
+    const refresh = async () => {
+      const current = ++revision;
+      const data = await api.getQuiet('/dashboard').catch(() => null);
+      if (data && current === revision) setCounts(data.badges);
+    };
+    refresh();
+    window.addEventListener('ledger:changed', refresh);
+    window.addEventListener('focus', refresh);
+    return () => {
+      revision++;
+      window.removeEventListener('ledger:changed', refresh);
+      window.removeEventListener('focus', refresh);
+    };
+  }, []);
+
+  useEffect(() => {
     window.scrollTo(0, 0);
   }, [loc.pathname]);
 
   const now = new Date();
   const NAV = [
     { items: [['/', '홈', I.home]] },
-    { group: `${now.getMonth() + 1}월에 할 일`, items: [['/payments', '월세 수납', I.won, counts.unpaid], ['/tax-invoices', '세금계산서', I.receipt, counts.tax]] },
+    { group: `${now.getMonth() + 1}월에 할 일`, items: [['/payments', '월세 수납', I.won, counts.unpaid, '월세 미납'], ['/tax-invoices', '세금계산서', I.receipt, counts.tax, '발행 대상']] },
     {
       group: '관리',
       items: [
-        ['/tenants', '임차인·계약', I.people],
+        ['/tenants', '임차인·계약', I.people, counts.contracts, '만료 또는 30일 이내 만료'],
         ['/buildings', '건물·호실', I.building],
-        ['/moveouts', '퇴실', I.door],
+        ['/moveouts', '퇴실', I.door, counts.refunds, '퇴실일이 된 미반환 보증금'],
         ['/documents', '서류함', I.folder],
       ],
     },
@@ -104,7 +121,7 @@ export default function App() {
 
   return (
     <div className="layout">
-      <aside className="sidebar">
+      <aside className={menuOpen ? 'sidebar open' : 'sidebar'}>
         <div className="brand">
           <Logo />
           <div>
@@ -112,16 +129,19 @@ export default function App() {
             <div className="brand-sub">{now.getFullYear()}년 {now.getMonth() + 1}월</div>
           </div>
         </div>
+        <button className="btn menu-toggle" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>
+          {menuOpen ? '메뉴 닫기' : '메뉴'}
+        </button>
         <InstallButton />
         {NAV.map((g, i) => (
-          <div key={i}>
+          <div className="nav-block" key={i}>
             {g.group && <div className="nav-group">{g.group}</div>}
             <nav>
-              {g.items.map(([to, label, icon, n]) => (
-                <NavLink key={to} to={to} end={to === '/'} className={({ isActive }) => (isActive || (to === '/tenants' && loc.pathname.startsWith('/contracts')) ? 'active' : '')}>
+              {g.items.map(([to, label, icon, n, badgeLabel]) => (
+                <NavLink onClick={() => setMenuOpen(false)} key={to} to={to} end={to === '/'} className={({ isActive }) => (isActive || (to === '/tenants' && loc.pathname.startsWith('/contracts')) ? 'active' : '')}>
                   <Icon d={icon} />
                   {label}
-                  {n > 0 && <span className="nav-badge">{n}</span>}
+                  {n > 0 && <span className="nav-badge" title={`${n}건 · ${badgeLabel}`}>{n}</span>}
                 </NavLink>
               ))}
             </nav>

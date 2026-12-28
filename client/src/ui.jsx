@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { Link } from 'react-router-dom';
-import { api } from './api.js';
+import { api, todayStr } from './api.js';
 import { DateInput, Popover as PopoverBox } from './components/Pickers.jsx';
 
 // [데이터, 다시 읽기, 오류]를 돌려준다. 조회 실패는 alert 대신 오류로 넘겨서 화면이 안내하게 한다
@@ -270,6 +270,20 @@ export function Empty({ children }) {
   return <div className="empty">{children}</div>;
 }
 
+export function paymentDueDate(month, payDay) {
+  const [year, m] = month.split('-').map(Number);
+  const day = Math.min(payDay || 1, new Date(year, m, 0).getDate());
+  return `${month}-${String(day).padStart(2, '0')}`;
+}
+
+export function PaymentStatus({ payment, dueDate }) {
+  if (!payment.amount_due && !payment.amount_paid) return <Badge>청구 없음</Badge>;
+  if (payment.amount_paid >= payment.amount_due) return <Badge tone="green">완납</Badge>;
+  const due = dueDate <= todayStr();
+  if (payment.amount_paid > 0) return <Badge tone={due ? 'red' : 'amber'}>일부 입금</Badge>;
+  return due ? <Badge tone="red">미납</Badge> : <Badge>예정</Badge>;
+}
+
 export function Badge({ tone = 'gray', children }) {
   return <span className={`badge ${tone}`}>{children}</span>;
 }
@@ -305,7 +319,8 @@ export function RowMenu({ items }) {
 
 export function dday(days) {
   if (days === null || days === undefined) return null;
-  if (days < 0) return <Badge tone="red">만료 {Math.abs(days)}일 지남</Badge>;
+  if (days < 0) return <Badge tone="red">만료 {Math.abs(days)}일 경과</Badge>;
+  if (days === 0) return <Badge tone="red">오늘 만료</Badge>;
   if (days <= 30) return <Badge tone="red">D-{days}</Badge>;
   if (days <= 60) return <Badge tone="amber">D-{days}</Badge>;
   return <span className="muted small">D-{days}</span>;

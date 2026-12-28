@@ -210,7 +210,7 @@ export default function TaxInvoices() {
       <Stats>
         <Stat label={`${m}월 발행 대상`}>{rows?.length ?? 0}<span className="unit">건</span></Stat>
         <Stat label="발행 완료">{issued.length}<span className="unit">건</span></Stat>
-        <Stat label="남은 것" tone={pending.length ? 'neg' : ''}>{pending.length}<span className="unit">건</span></Stat>
+        <Stat label="미발행" tone={pending.length ? 'neg' : ''}>{pending.length}<span className="unit">건</span></Stat>
         <Stat label="발행일 (말일)">{m}<span className="unit">월</span> {Number(lastDay(month).slice(8))}<span className="unit">일</span></Stat>
       </Stats>
 

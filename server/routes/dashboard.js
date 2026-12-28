@@ -41,16 +41,18 @@ function computeTodos() {
   const todos = [];
   if (prevUnpaid.length) todos.push({ tone: 'neg', to: `/payments?month=${prev}`, title: `${pm}월 월세 미납 ${prevUnpaid.length}건`, desc: names(prevUnpaid), amount: sum(prevUnpaid) });
   if (overdue.length) todos.push({ tone: 'neg', to: '/payments', title: `${M}월 월세 미납 ${overdue.length}건`, desc: names(overdue), amount: sum(overdue) });
-  if (taxPrev.length) todos.push({ tone: 'neg', to: `/tax-invoices?month=${prev}`, title: `${pm}월 세금계산서 ${taxPrev.length}건 미발행`, desc: '지난달 말일까지였어요' });
+  if (taxPrev.length) todos.push({ tone: 'neg', to: `/tax-invoices?month=${prev}`, title: `${pm}월 세금계산서 ${taxPrev.length}건 미발행`, desc: '지난달 발행 기한 경과' });
   if (taxWindow && taxThis.length) {
     todos.push({ tone: toEom <= 1 ? 'neg' : 'warn', to: '/tax-invoices', title: `${M}월 세금계산서 ${taxThis.length}건 발행`, desc: `말일(${M}/${eom})까지`, right: toEom === 0 ? '오늘' : `D-${toEom}` });
   }
   if (upcoming.length) {
-    todos.push({ tone: 'plan', to: '/payments', title: `곧 받을 월세 ${upcoming.length}건`, desc: upcoming.slice(0, 3).map((r) => `${label(r)} ${dueDay(r)}일`).join(', '), amount: sum(upcoming) });
+    todos.push({ tone: 'plan', to: '/payments', title: `월세 납부 예정 ${upcoming.length}건`, desc: upcoming.slice(0, 3).map((r) => `${label(r)} ${dueDay(r)}일`).join(', '), amount: sum(upcoming) });
   }
   const expiring = all(`${CONTRACT_SELECT} WHERE c.status='active' AND julianday(c.end_date) - julianday(app_today()) <= 60 ORDER BY c.end_date`);
-  const soon = expiring.filter((c) => c.days_left <= 30);
-  if (soon.length) todos.push({ tone: 'warn', to: '/tenants', title: `계약 만료 ${soon.filter((c) => c.days_left >= 0).length ? '임박' : '지남'} ${soon.length}건`, desc: names(soon), right: '연장 또는 퇴실' });
+  const expired = expiring.filter((c) => c.days_left < 0);
+  const soon = expiring.filter((c) => c.days_left >= 0 && c.days_left <= 30);
+  if (expired.length) todos.push({ tone: 'neg', to: '/tenants', title: `계약 만료 ${expired.length}건`, desc: names(expired), right: '연장 또는 퇴실' });
+  if (soon.length) todos.push({ tone: 'warn', to: '/tenants', title: `계약 만료 임박 ${soon.length}건`, desc: names(soon), right: '연장 여부 확인' });
   const pendingRefunds = all(`SELECT m.*, u.name unit_name, b.name building_name, t.name tenant_name, t.biz_name
     FROM moveouts m JOIN contracts c ON c.id=m.contract_id JOIN units u ON u.id=c.unit_id JOIN buildings b ON b.id=u.building_id
     JOIN tenants t ON t.id=c.tenant_id WHERE m.refunded_date IS NULL ORDER BY m.moveout_date`);
@@ -61,7 +63,7 @@ function computeTodos() {
     today: t, month, eom, toEom, rows, todos, expiring, pendingRefunds,
     unpaid: [...prevUnpaid, ...overdue].map((r) => ({ ...r, due: r.amount_due, paid: r.amount_paid })),
     upcoming, taxPending: taxThis.length, taxPrevPending: taxPrev.length, taxWindow,
-    badges: { unpaid: prevUnpaid.length + overdue.length, tax: taxPrev.length + (taxWindow ? taxThis.length : 0) },
+    badges: { contracts: expired.length + soon.length, refunds: dueRefunds.length, unpaid: prevUnpaid.length + overdue.length, tax: taxPrev.length + (taxWindow ? taxThis.length : 0) },
   };
 }
 

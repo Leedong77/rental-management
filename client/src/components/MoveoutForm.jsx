@@ -92,7 +92,7 @@ export default function MoveoutForm({ contract, existing, onSaved, onCancel }) {
           <MoneyInput value={v.deduction} onChange={(x) => set('deduction', x)} />
         </label>
         <label className="field">
-          <span className="field-label">돌려줄 보증금</span>
+          <span className="field-label">보증금 반환액</span>
           <input disabled value={won(refund)} className={refund < 0 ? 'neg' : ''} />
         </label>
         <label className="field full">
@@ -101,7 +101,7 @@ export default function MoveoutForm({ contract, existing, onSaved, onCancel }) {
         </label>
         <label className="field">
           <span className="field-label">보증금 반환일</span>
-          <DateInput value={v.refunded_date} placeholder="아직 안 돌려줌" onChange={(x) => set('refunded_date', x)} />
+          <DateInput value={v.refunded_date} placeholder="반환 대기" onChange={(x) => set('refunded_date', x)} />
           <small className="field-hint">돌려준 뒤에 입력하세요</small>
         </label>
         <div className="form-section full">퇴실 특이사항<span>상세보기에서 맨 위에 보여요</span></div>

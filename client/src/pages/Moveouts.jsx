@@ -33,11 +33,11 @@ function MoveoutDetail({ m, onClose, onEdit, onChanged }) {
         <div className="detail-stats">
           <div><span>보증금</span><b><Won v={m.deposit} /></b></div>
           <div><span>공제</span><b className={m.deduction ? 'neg' : ''}><Won v={m.deduction} /></b></div>
-          <div className="em"><span>돌려줄 금액</span><b><Won v={m.refund_amount} /></b></div>
+          <div className="em"><span>반환액</span><b><Won v={m.refund_amount} /></b></div>
         </div>
 
         <div className="form-section">퇴실 사진·서류<span>{files ? `${files.length}개` : ''}</span></div>
-        <Gallery docs={files} empty="첨부된 사진·서류가 없어요. 수정에서 추가할 수 있어요" />
+        <Gallery docs={files} empty="첨부된 사진이나 서류가 없습니다." />
 
         <div className="form-section">계약</div>
         <dl className="info">
@@ -53,7 +53,7 @@ function MoveoutDetail({ m, onClose, onEdit, onChanged }) {
           <dt>퇴실일</dt><dd>{dot(m.moveout_date)} {m.moveout_date >= todayStr() && <Badge tone="amber">예정</Badge>}</dd>
           <dt>공제 내역</dt><dd className="pre">{m.deduction_detail || <span className="muted">없음</span>}</dd>
           <dt>보증금 반환</dt>
-          <dd>{m.refunded_date ? <Badge tone="green">{dot(m.refunded_date)} 반환 완료</Badge> : <Badge tone="red">아직 안 돌려줌</Badge>}</dd>
+          <dd>{m.refunded_date ? <Badge tone="green">{dot(m.refunded_date)} 반환 완료</Badge> : <Badge tone={m.moveout_date <= todayStr() ? 'red' : 'amber'}>반환 대기</Badge>}</dd>
         </dl>
         <ul className="checklist-view">
           {CHECKLIST.map(([k, label]) => (
@@ -89,25 +89,26 @@ export default function Moveouts() {
   // 아직 퇴실 처리 안 했지만 곧 만료되는 계약
   const expiring = active.filter((c) => c.days_left <= 60);
   const waiting = list.filter((m) => !m.refunded_date && m.moveout_date < t);
+  const dueCount = waiting.length + planned.filter((m) => m.moveout_date === t && !m.refunded_date).length;
   const reloadAll = () => { reload(); reloadActive(); };
   const openDetail = (m) => setView(m);
   const fresh = (m) => list.find((x) => x.id === m?.id) || m;
 
   return (
     <div className="page">
-      <PageHead title="퇴실" sub={waiting.length ? `보증금 반환 대기 ${waiting.length}건` : '반환 대기 없음'} />
+      <PageHead title="퇴실" sub={dueCount ? `보증금 반환 대기 ${dueCount}건` : '반환 대기 없음'} />
 
-      <Section title="퇴실 예정" count={planned.length + expiring.length}>
+      <Section title="퇴실 및 계약 만료" count={planned.length + expiring.length}>
         {planned.length + expiring.length === 0 ? <Empty>예정된 퇴실이 없습니다</Empty> : (
           <div className="scroll-x">
             <table>
-              <thead><tr><th>임차인</th><th>퇴실일</th><th>상태</th><th className="r">보증금</th><th className="r">돌려줄 금액</th><th></th></tr></thead>
+              <thead><tr><th>임차인</th><th>퇴실일 / 만료일</th><th>상태</th><th className="r">보증금</th><th className="r">반환액</th><th></th></tr></thead>
               <tbody>
                 {planned.map((m) => (
                   <tr key={'m' + m.id} className="clickable" onClick={() => openDetail(m)}>
                     <td><span className="strong">{tenantLabel(m)}</span><span className="sub">{m.building_name} {m.unit_name}</span>{m.memo && <span className="sub note-line">특이사항 · {firstLine(m.memo)}</span>}</td>
-                    <td className="nowrap">{dot(m.moveout_date)} <span className="muted small">D-{daysUntil(m.moveout_date)}</span>{m.photo_count > 0 && <span className="sub"><CamIcon /> {m.photo_count}</span>}</td>
-                    <td><Badge tone="amber">퇴실 확정</Badge></td>
+                    <td className="nowrap">{dot(m.moveout_date)} <span className="muted small">{m.moveout_date === t ? '오늘' : `D-${daysUntil(m.moveout_date)}`}</span>{m.photo_count > 0 && <span className="sub"><CamIcon /> {m.photo_count}</span>}</td>
+                    <td><Badge tone={m.moveout_date === t && !m.refunded_date ? 'red' : 'amber'}>{m.moveout_date === t && !m.refunded_date ? '반환 대기' : '퇴실 확정'}</Badge></td>
                     <td className="r"><Won v={m.deposit} /></td>
                     <td className="r strong"><Won v={m.refund_amount} /></td>
                     <td className="r"><button className="btn sm" onClick={(e) => { e.stopPropagation(); openDetail(m); }}>상세보기</button></td>
@@ -117,7 +118,7 @@ export default function Moveouts() {
                   <tr key={'c' + c.id}>
                     <td><Link className="strong" to={`/contracts/${c.id}`}>{tenantLabel(c)}</Link><span className="sub">{c.building_name} {c.unit_name}</span></td>
                     <td className="nowrap">{dot(c.end_date)} <span style={{ marginLeft: 4 }}>{dday(c.days_left)}</span></td>
-                    <td><Badge>만료 다가옴</Badge></td>
+                    <td>{c.days_left < 0 ? '계약 만료' : c.days_left === 0 ? '오늘 만료' : '만료 예정'}</td>
                     <td className="r"><Won v={c.deposit} /></td>
                     <td className="r muted">–</td>
                     <td className="r"><button className="btn sm" onClick={() => setAsk(c)}>퇴실 처리</button></td>
@@ -134,10 +135,10 @@ export default function Moveouts() {
         count={past.length}
         actions={<Tabs value={tab} onChange={setTab} items={[['all', '전체', past.length], ['waiting', '반환 대기', waiting.length]]} />}
       >
-        {shownPast.length === 0 ? <Empty>{tab === 'waiting' ? '돌려줄 보증금이 없습니다' : '퇴실 기록이 없습니다'}</Empty> : (
+        {shownPast.length === 0 ? <Empty>{tab === 'waiting' ? '반환 대기 중인 보증금이 없습니다' : '퇴실 기록이 없습니다'}</Empty> : (
           <div className="scroll-x">
             <table>
-              <thead><tr><th>임차인</th><th>퇴실일</th><th>점검</th><th>보증금 반환</th><th className="r">보증금</th><th className="r">공제</th><th className="r">돌려줄 금액</th><th></th></tr></thead>
+              <thead><tr><th>임차인</th><th>퇴실일</th><th>점검</th><th>보증금 반환</th><th className="r">보증금</th><th className="r">공제</th><th className="r">반환액</th><th></th></tr></thead>
               <tbody>
                 {shownPast.map((m) => {
                   const done = CHECKLIST.filter(([k]) => m.checklist[k]).length;
@@ -146,7 +147,7 @@ export default function Moveouts() {
                       <td><span className="strong">{tenantLabel(m)}</span><span className="sub">{m.building_name} {m.unit_name}</span>{m.memo && <span className="sub note-line">특이사항 · {firstLine(m.memo)}</span>}</td>
                       <td className="nowrap">{dot(m.moveout_date)}{m.photo_count > 0 && <span className="sub"><CamIcon /> {m.photo_count}</span>}</td>
                       <td>{done === CHECKLIST.length ? <Badge tone="green">완료</Badge> : <Badge tone="amber">{done} / {CHECKLIST.length}</Badge>}</td>
-                      <td>{m.refunded_date ? <Badge tone="green">{dot(m.refunded_date)} 완료</Badge> : <Badge tone="red">대기</Badge>}</td>
+                      <td>{m.refunded_date ? <Badge tone="green">{dot(m.refunded_date)} 완료</Badge> : <Badge tone="red">반환 대기</Badge>}</td>
                       <td className="r"><Won v={m.deposit} /></td>
                       <td className="r">{m.deduction ? <Won v={m.deduction} /> : <span className="muted">–</span>}</td>
                       <td className="r strong"><Won v={m.refund_amount} /></td>

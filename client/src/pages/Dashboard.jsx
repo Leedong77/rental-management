@@ -36,16 +36,16 @@ export default function Dashboard() {
 
       <Stats>
         <Stat label={`${m}월 수납`} bar={rate} sub={<>청구 <Won v={d.due} /> 중 {rate}%</>} to="/payments"><Won v={d.paid} /></Stat>
-        <Stat label="미수금" tone={owed ? 'neg' : ''} sub={`납부일 지난 것 ${d.unpaid.length}건`} to="/payments"><Won v={owed} /></Stat>
+        <Stat label="미수금" tone={owed ? 'neg' : ''} sub={`미납 ${d.unpaid.length}건`} to="/payments"><Won v={owed} /></Stat>
         <Stat label="입주" sub={`공실 ${d.units - d.occupied}실`} to="/buildings">{d.occupied}<span className="unit">/ {d.units}실</span></Stat>
-        <Stat label="맡고 있는 보증금" sub="계약 중 기준"><Won v={d.deposits} man /></Stat>
+        <Stat label="보증금 총액" sub="미반환 보증금 포함"><Won v={d.deposits} man /></Stat>
       </Stats>
 
       <Section title="할 일" count={todos.length || undefined}>
         {todos.length === 0 ? (
           <div className="todo-empty">
             <span className="todo-mark ok" />
-            <span><b>밀린 일이 없습니다</b><small>세금계산서는 말일 5일 전부터 여기에 나타나요</small></span>
+            <span><b>처리할 업무가 없습니다</b><small>세금계산서는 매월 말일 5일 전부터 표시됩니다</small></span>
           </div>
         ) : (
           <ul className="todo">{todos.map((t, i) => <Todo key={i} {...t} />)}</ul>
@@ -72,7 +72,7 @@ export default function Dashboard() {
           )}
         </Section>
 
-        <Section title="만료 예정" count={d.expiring.length} actions={<span className="muted small">60일 이내</span>}>
+        <Section title="계약 만료 현황" count={d.expiring.length} actions={<span className="muted small">만료 및 60일 이내 예정</span>}>
           {d.expiring.length === 0 ? <Empty>60일 안에 끝나는 계약이 없습니다</Empty> : (
             <table>
               <tbody>
@@ -100,7 +100,7 @@ export default function Dashboard() {
         </Section>
 
         <Section title="보증금 반환 대기" count={d.pendingRefunds.length} actions={<Link to="/moveouts">퇴실 →</Link>}>
-          {d.pendingRefunds.length === 0 ? <Empty>돌려줄 보증금이 없습니다</Empty> : (
+          {d.pendingRefunds.length === 0 ? <Empty>반환 대기 중인 보증금이 없습니다</Empty> : (
             <table>
               <tbody>
                 {d.pendingRefunds.map((x) => (
