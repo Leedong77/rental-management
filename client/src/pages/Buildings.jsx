@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useFetch, PageHead, Section, Modal, Form, Empty, Badge, Won, dday, RowMenu } from '../ui.jsx';
+import { useFetch, PageHead, Section, Modal, Form, Empty, Won, dday, RowMenu } from '../ui.jsx';
 import { api } from '../api.js';
 
 const B_FIELDS = [
@@ -90,7 +90,7 @@ export default function Buildings() {
               <Empty>호실이 없습니다</Empty>
             ) : (
               <div className="scroll-x">
-                <table>
+                <table className="unit-table">
                   <thead>
                     <tr><th>호실</th><th>상태</th><th>임차인</th><th>계약 만료</th><th className="r">보증금</th><th className="r">월세</th><th></th></tr>
                   </thead>
@@ -102,13 +102,15 @@ export default function Buildings() {
                           {(u.floor || u.area || u.memo) && <span className="sub">{[u.floor && `${u.floor}층`, u.area, u.memo].filter(Boolean).join(' · ')}</span>}
                         </td>
                         <td>
-                          {!u.contract_id ? <Badge>공실</Badge>
-                            : u.moveout_date ? <Badge tone="amber">{u.moveout_date.slice(5).replace('-', '.')} 퇴실 예정</Badge>
-                            : u.occupied_now ? <Badge tone="green">입주</Badge>
-                            : <Badge>{u.start_date.slice(5).replace('-', '.')} 입주 예정</Badge>}
+                          {!u.contract_id ? '공실'
+                            : u.moveout_date ? '퇴실 예정'
+                            : u.occupied_now ? '입주' : '입주 예정'}
+                          {u.contract_id && (u.moveout_date || !u.occupied_now) ? (
+                            <span className="sub">{(u.moveout_date || u.start_date).slice(5).replace('-', '.')}</span>
+                          ) : null}
                         </td>
                         <td>{u.contract_id ? <Link className="strong" to={`/contracts/${u.contract_id}`}>{u.biz_name || u.tenant_name}</Link> : <span className="muted">–</span>}</td>
-                        <td className="nowrap">{u.contract_id ? <>{u.end_date.replaceAll('-', '.')} <span style={{ marginLeft: 6 }}>{dday(u.days_left)}</span></> : <span className="muted">–</span>}</td>
+                        <td className="nowrap">{u.contract_id ? <span className="contract-end">{u.end_date.replaceAll('-', '.')}{dday(u.days_left)}</span> : <span className="muted">–</span>}</td>
                         <td className="r">{u.contract_id ? <Won v={u.deposit} man /> : <span className="muted">–</span>}</td>
                         <td className="r">{u.contract_id ? <Won v={u.rent} /> : <span className="muted">–</span>}</td>
                         <td className="act">

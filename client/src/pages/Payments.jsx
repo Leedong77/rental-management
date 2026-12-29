@@ -36,7 +36,6 @@ function Row({ r, month, onSaved, onManual, onEdit }) {
   const paid = r.amount_paid >= r.amount_due;
   const part = !paid && r.amount_paid > 0;
   const dueYmd = paymentDueDate(month, r.pay_day);
-  const late = dueYmd <= todayStr();
   const left = Math.max(0, r.amount_due - r.amount_paid);
   const pct = r.amount_due ? Math.min(100, Math.round((r.amount_paid / r.amount_due) * 100)) : 0;
 
@@ -61,7 +60,7 @@ function Row({ r, month, onSaved, onManual, onEdit }) {
       </td>
       <td className="pay-day nowrap">
         {payDayLabel(r.pay_day)}
-        {dueHint && <small className={late ? 'neg' : ''}>{dueHint}</small>}
+        {dueHint && <small>{dueHint}</small>}
       </td>
       <td>
         <PaymentStatus payment={r} dueDate={dueYmd} />
@@ -125,7 +124,7 @@ function PaymentSummary({ year, setYear, onPickMonth }) {
                 {d.months.map((x) => (
                   <tr key={x.month}>
                     <td><button type="button" className="month-link" onClick={() => onPickMonth(x.month)}>{ymLabel(x.month)}</button></td>
-                    <td className="muted nowrap">{x.count}건{x.unpaid > 0 && <span className="neg"> · 미납 {x.unpaid}</span>}</td>
+                    <td className="muted nowrap">{x.count}건{x.unpaid > 0 && <span> · 미납 {x.unpaid}</span>}</td>
                     <td className="r"><Won v={x.due} /></td>
                     <td className="r">
                       <div className="pay-amt">
@@ -238,7 +237,7 @@ export default function Payments() {
         {!rows ? null : shown.length === 0 ? (
           <Empty>{list.length ? `${m}월 미납이 없습니다` : '이 달에 해당하는 계약이 없습니다'}</Empty>
         ) : (
-          <table className="pay-table">
+          <table className="pay-table monthly-payments">
             <thead>
               <tr><th>임차인</th><th>납부일</th><th>상태</th><th className="r">청구</th><th className="r">받은 금액</th><th></th></tr>
             </thead>

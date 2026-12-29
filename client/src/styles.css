@@ -70,7 +70,7 @@ h1, h2, h3 { margin: 0; }
   box-shadow: var(--card-shadow); transition: box-shadow .15s, transform .15s;
 }
 .install-btn:hover { box-shadow: 0 4px 14px rgba(24,24,22,.08), 0 0 0 1px rgba(24,24,22,.04); transform: translateY(-1px); }
-.install-btn svg { width: 20px; height: 20px; flex-shrink: 0; color: var(--accent); }
+.install-btn svg { width: 20px; height: 20px; flex-shrink: 0; color: var(--ink-2); }
 .install-btn b { display: block; font-size: 13px; font-weight: 650; }
 .install-btn small { display: block; font-size: 12px; color: var(--ink-3); }
 .install-help { font-size: 12px; color: var(--ink-2); line-height: 1.55; margin: 8px 4px 0; }
@@ -85,11 +85,11 @@ h1, h2, h3 { margin: 0; }
 .sidebar nav a svg { width: 17px; height: 17px; flex-shrink: 0; stroke: currentColor; opacity: .7; }
 .sidebar nav a:hover { background: rgba(24,24,22,.045); color: var(--ink); }
 .sidebar nav a.active { background: #fff; color: var(--ink); font-weight: 600; box-shadow: var(--card-shadow); }
-.sidebar nav a.active svg { opacity: 1; stroke: var(--accent); }
+.sidebar nav a.active svg { opacity: 1; stroke: var(--ink); }
 .nav-badge {
   margin-left: auto; min-width: 20px; padding: 0 6px; border-radius: 10px;
   font-size: 12px; font-weight: 650; line-height: 20px; text-align: center;
-  font-variant-numeric: tabular-nums; color: var(--neg); background: var(--neg-soft);
+  font-variant-numeric: tabular-nums; color: var(--ink-2); background: rgba(24,24,22,.055);
 }
 .sidebar .menu-toggle { display: none; }
 .sidebar { overflow-y: auto; }
@@ -147,7 +147,7 @@ a:focus-visible, button:focus-visible {
 .stat.link:hover { box-shadow: 0 6px 20px rgba(24,24,22,.07), 0 0 0 1px rgba(24,24,22,.04); transform: translateY(-1px); }
 .stat.link:hover .stat-label { color: var(--ink); }
 .bar { height: 6px; background: var(--field); margin-top: 14px; border-radius: 999px; overflow: hidden; }
-.bar > div { height: 100%; background: linear-gradient(90deg, #3d7a60, var(--accent)); border-radius: 999px; }
+.bar > div { height: 100%; background: var(--ink-2); border-radius: 999px; }
 
 /* ------------------------------------------------ 할 일 목록 (홈) */
 .todo { list-style: none; margin: 0 -12px; padding: 0 0 6px; }
@@ -162,16 +162,22 @@ a:focus-visible, button:focus-visible {
 .todo-empty b { display: block; font-weight: 650; }
 .todo-empty small { display: block; color: var(--ink-3); font-size: 12.5px; }
 .todo-mark { width: 10px; height: 10px; border-radius: 50%; background: var(--line-2); margin-left: 6px; box-shadow: 0 0 0 4px var(--field); }
-.todo-mark.plan { background: #9aa3ad; box-shadow: 0 0 0 4px #eef0f2; }
-.todo-mark.neg { background: var(--neg); box-shadow: 0 0 0 4px var(--neg-soft); }
-.todo-mark.warn { background: #d1a24a; box-shadow: 0 0 0 4px var(--warn-soft); }
-.todo-mark.ok { background: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
+.todo-mark.neg { background: var(--ink-2); }
+.todo-mark.warn, .todo-mark.ok { background: var(--ink-3); }
 .todo-title { font-weight: 550; }
 .todo-desc { color: var(--ink-3); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .todo-arrow { color: var(--ink-4); }
 
 /* ------------------------------------------------ 표 */
 table { width: 100%; border-collapse: collapse; }
+.scroll-x .unit-table { table-layout: fixed; min-width: 904px; }
+.unit-table th:first-child { width: 132px; }
+.unit-table th:nth-child(2) { width: 88px; }
+.unit-table th:nth-child(4) { width: 224px; }
+.unit-table th:last-child:empty { width: 48px; }
+.unit-table td:not(.act) { vertical-align: baseline; overflow-wrap: anywhere; }
+.unit-table td:first-child .sub { white-space: normal; }
+.unit-table .contract-end { display: flex; flex-wrap: wrap; row-gap: 0; }
 th, td { padding: 12px 12px; text-align: left; border-bottom: 1px solid #f2f2ee; vertical-align: middle; }
 thead th { border-bottom-color: var(--line); }
 th {
@@ -247,13 +253,11 @@ tfoot td { border-top: 1px solid var(--line-2); border-bottom: none; font-weight
 /* ------------------------------------------------ 상태 */
 /* 상태: 옅은 색 알약 + 점 */
 .badge {
-  display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; white-space: nowrap;
-  color: var(--ink-2); background: var(--field); padding: 3px 10px 3px 8px; border-radius: 999px; line-height: 1.5;
+  display: inline-block; font-size: 12.5px; font-weight: 550; white-space: nowrap;
+  color: var(--ink-2); background: var(--field); padding: 3px 9px; border-radius: 999px; line-height: 1.5;
 }
-.badge::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--ink-4); flex-shrink: 0; }
-.badge.green { color: var(--pos); background: var(--accent-soft); } .badge.green::before { background: var(--pos); }
-.badge.amber { color: var(--warn); background: var(--warn-soft); } .badge.amber::before { background: #d1a24a; }
-.badge.red { color: var(--neg); background: var(--neg-soft); } .badge.red::before { background: var(--neg); }
+.deadline { font-size: 13px; font-weight: 650; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.contract-end { display: inline-flex; align-items: baseline; gap: 6px; }
 
 /* ⋯ 메뉴 */
 .more-btn {
@@ -277,13 +281,15 @@ td.act > * + * { margin-left: 4px; }
 
 /* 월세 수납 표 */
 .pay-table td { padding-top: 14px; padding-bottom: 14px; }
+.monthly-payments td:not(.act) { vertical-align: baseline; }
+.monthly-payments .badge { display: inline; background: none; padding: 0; font: inherit; color: inherit; }
 .pay-table th:nth-child(1) { width: 26%; }
 .pay-table th:nth-child(2) { width: 14%; }
 .pay-table th:nth-child(3) { width: 16%; }
 .pay-amt { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; min-width: 150px; }
 .pay-amt .mini-bar { width: 110px; height: 4px; border-radius: 999px; background: var(--field); overflow: hidden; }
-.pay-amt .mini-bar > div { height: 100%; border-radius: 999px; background: var(--accent); }
-.pay-amt .mini-bar.part > div { background: #d1a24a; }
+.pay-amt .mini-bar > div { height: 100%; border-radius: 999px; background: var(--ink-2); }
+.pay-amt .mini-bar.part > div { background: var(--ink-3); }
 .pay-amt small { font-size: 12px; color: var(--ink-3); white-space: nowrap; }
 .pay-day { font-weight: 600; }
 .pay-day small { display: block; font-size: 12px; color: var(--ink-3); font-weight: 500; }

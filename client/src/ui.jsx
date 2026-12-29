@@ -319,9 +319,6 @@ export function RowMenu({ items }) {
 
 export function dday(days) {
   if (days === null || days === undefined) return null;
-  if (days < 0) return <Badge tone="red">만료 {Math.abs(days)}일 경과</Badge>;
-  if (days === 0) return <Badge tone="red">오늘 만료</Badge>;
-  if (days <= 30) return <Badge tone="red">D-{days}</Badge>;
-  if (days <= 60) return <Badge tone="amber">D-{days}</Badge>;
-  return <span className="muted small">D-{days}</span>;
+  const label = days < 0 ? `만료 ${Math.abs(days)}일 경과` : days === 0 ? '오늘 만료' : `D-${days}`;
+  return <span className={days <= 30 ? 'deadline' : 'muted small'}>{label}</span>;
 }
