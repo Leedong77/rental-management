@@ -14,17 +14,44 @@ export function parseHometaxFile(buffer) {
     const result = parseRows(rows);
     if (result) return result;
   }
-  throw new Error('홈택스 세금계산서 목록을 찾지 못했습니다. "승인번호"와 "작성일자" 칸이 있는 엑셀인지 확인하세요.');
+  throw new Error('홈택스 세금계산서 목록을 찾지 못했습니다. "작성일자", "승인번호", "공급받는자 등록번호" 열이 있는지 확인하세요.');
+}
+
+// 제목이 두 행이면 위쪽의 공급자/공급받는자 구분과 아래 열 이름을 합친다.
+// 데이터 행을 제목으로 소비하지 않도록 날짜나 승인번호 값이 있는 행은 합치지 않는다.
+function headerAt(rows, i) {
+  const top = rows[i].map(clean);
+  const lower = (rows[i + 1] || []).map(clean);
+  const hasDate = (cells) => cells.some((c) => c.startsWith('작성일'));
+  const hasApproval = (cells) => cells.some((c) => c.includes('승인번호'));
+  if (!hasDate(top) && !hasApproval(top)) return null;
+  const date = top.findIndex((c) => c.startsWith('작성일'));
+  const approval = top.findIndex((c) => c.includes('승인번호'));
+  const twoRows = lower.some((c) => /^(사업자)?등록번호$/.test(c) || /^(공급자|공급받는자).*등록번호/.test(c)
+    || c === '승인번호' || c.startsWith('작성일'))
+    && (!lower[date] || lower[date].startsWith('작성일'))
+    && (!lower[approval] || lower[approval] === '승인번호');
+  const h = twoRows ? top.map((c, j) => {
+    const sub = lower[j];
+    if (!sub || c === sub) return c;
+    if (/^(공급자|공급받는자)(사업자)?$/.test(c) && /^(사업자)?등록번호$/.test(sub)) {
+      return c + sub;
+    }
+    return c || sub;
+  }) : top;
+  if (!hasDate(h) || !hasApproval(h)) return null;
+  return { h, start: i + (twoRows ? 2 : 1) };
 }
 
 function parseRows(rows) {
-  let hi = -1;
+  let header;
   for (let i = 0; i < Math.min(rows.length, 40); i++) {
-    const cells = rows[i].map(clean);
-    if (cells.some((c) => c.includes('승인번호')) && cells.some((c) => c.includes('작성일'))) { hi = i; break; }
+    header = headerAt(rows, i);
+    if (header) break;
   }
-  if (hi < 0) return null;
-  const h = rows[hi].map(clean);
+  if (!header) return null;
+  const { h, start } = header;
+
   const find = (test, from = 0) => {
     for (let i = from; i < h.length; i++) if (test(h[i])) return i;
     return -1;
@@ -48,13 +75,15 @@ function parseRows(rows) {
   col.buyerEmail = find((c) => c.includes('공급받는자') && c.includes('이메일'));
   if (col.buyerNo < 0) {
     // 매출 목록만 있는 간단한 양식: "등록번호"가 하나뿐이면 그게 공급받는자
-    col.buyerNo = find((c) => c.includes('등록번호'));
+    const numbers = h.filter((c) => c.includes('등록번호'));
+    if (numbers.length !== 1 || !/^(사업자)?등록번호$/.test(numbers[0])) return null;
+    col.buyerNo = h.indexOf(numbers[0]);
     col.buyerName = find((c) => c.startsWith('상호'));
   }
   if (col.approval < 0 || col.date < 0 || col.buyerNo < 0) return null;
 
   const out = [];
-  for (const r of rows.slice(hi + 1)) {
+  for (const r of rows.slice(start)) {
     const approval_no = String(r[col.approval] ?? '').trim();
     const issue_date = toDate(r[col.date]);
     if (!approval_no || !issue_date) continue;
